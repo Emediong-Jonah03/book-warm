@@ -1,31 +1,16 @@
 import asyncio
 import hashlib
 import re
-import threading
-import wave
-from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import pymupdf
 
-from core.config import AUDIO_DIR, BACKEND_ROOT, BOOKS_DIR
+from core.config import AUDIO_DIR, BOOKS_DIR
 from models.data_tables import Book, Chapter
 from services.book_service import get_chapter_by_id, get_book_by_id
-
-VOICE_MODEL = BACKEND_ROOT / "models" / "piper" / "ljspeech.onnx"
-VOICE_CONFIG = BACKEND_ROOT / "models" / "piper" / "ljspeech.onnx.json"
-_voice_lock = threading.Lock()
-
-
-@lru_cache(maxsize=1)
-def _load_voice():
-    from piper import PiperVoice
-
-    if not VOICE_MODEL.is_file() or not VOICE_CONFIG.is_file():
-        raise FileNotFoundError("The configured voice model is unavailable")
-    return PiperVoice.load(VOICE_MODEL, VOICE_CONFIG, use_cuda=False)
+from services.audio_providers import audio_cache_variant, synthesize_audio
 
 
 def _split_text(text: str, max_chars: int = 700) -> list[str]:
@@ -56,18 +41,14 @@ def _split_text(text: str, max_chars: int = 700) -> list[str]:
 
 
 def _synthesize(text: str, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".wav.tmp")
-    with _voice_lock:
-        voice = _load_voice()
-        with wave.open(str(temporary), "wb") as wav_file:
-            voice.synthesize_wav(text, wav_file)
-    temporary.replace(target)
+    synthesize_audio(text, target)
 
 
 def _chapter_audio_paths(chapter: Chapter) -> tuple[str, list[Path]]:
     chunks = _split_text(chapter.extracted_text or "")
-    fingerprint = hashlib.sha256((chapter.extracted_text or "").encode("utf-8")).hexdigest()[:16]
+    fingerprint = hashlib.sha256(
+        f"{audio_cache_variant()}:{chapter.extracted_text or ''}".encode("utf-8")
+    ).hexdigest()[:16]
     directory = AUDIO_DIR / str(chapter.book_id) / str(chapter.id)
     return fingerprint, [directory / f"{fingerprint}-{index}.wav" for index in range(len(chunks))]
 
@@ -122,7 +103,9 @@ async def synthesize_answer_text(answer: str, *, book_id: str | None = None) -> 
     normalized = answer.strip()
     if not normalized:
         raise ValueError("Answer text cannot be empty")
-    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(
+        f"{audio_cache_variant()}:{normalized}".encode("utf-8")
+    ).hexdigest()
     if book_id:
         target = AUDIO_DIR / str(book_id) / "answers" / f"{digest}.wav"
     else:
@@ -138,7 +121,9 @@ async def synthesize_answer_text(answer: str, *, book_id: str | None = None) -> 
 
 def _page_audio_paths(book_id: str, page_number: int, text: str) -> tuple[list[str], list[Path]]:
     chunks = _split_text(text)
-    fingerprint = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    fingerprint = hashlib.sha256(
+        f"{audio_cache_variant()}:{text}".encode("utf-8")
+    ).hexdigest()[:16]
     directory = AUDIO_DIR / str(book_id) / "pages" / str(page_number)
     return chunks, [directory / f"{fingerprint}-{index}.wav" for index in range(len(chunks))]
 
