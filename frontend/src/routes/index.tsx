@@ -41,7 +41,7 @@ function Home() {
   return (
     <div className="mx-auto max-w-5xl px-8 py-12">
       <p className="text-sm text-muted-foreground">Continue reading</p>
-      <section className="mt-4 flex flex-col gap-8 rounded-xl bg-card p-8 sm:flex-row">
+      <section className="mt-4 flex flex-col gap-10 border-b border-border pb-12 sm:flex-row sm:items-center">
         <BookCover book={cur} size="lg" className="w-40 shrink-0" />
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-3">
           <h1 className="text-4xl">{cur.title}</h1>
@@ -62,7 +62,7 @@ function Home() {
         </div>
       </section>
       <div className="mt-12 flex items-center justify-between">
-        <h2 className="text-2xl">Recently read</h2>
+        <h2 className="text-xl">Recently read</h2>
         <Link to="/library" className="text-sm text-primary">
           View library
         </Link>

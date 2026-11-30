@@ -1,18 +1,34 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { SAMPLE_BOOKS, mockInsight, type Book, type ChapterInsight } from "./books";
 import {
   generateChapterInsights,
   getChapterInsights,
   listBooks,
   saveListeningPosition as saveListeningToApi,
+  savePassageExplanation,
   saveReadingPosition as saveReadingToApi,
 } from "./api";
 
 type Theme = "light" | "dark";
 type Source = "demo" | "backend";
-type State = { books: Book[]; insights: Record<string, ChapterInsight>; theme: Theme };
-const KEY = "book-one-state-v1";
-const initial: State = { books: SAMPLE_BOOKS, insights: {}, theme: "light" };
+type State = {
+  books: Book[];
+  insights: Record<string, ChapterInsight>;
+  theme: Theme;
+  narrationRate: number;
+};
+const KEY = "book-warm-state-v1";
+const LEGACY_KEY = "book-one-state-v1";
+const initial: State = { books: SAMPLE_BOOKS, insights: {}, theme: "light", narrationRate: 1 };
 
 type Ctx = State & {
   source: Source;
@@ -28,6 +44,13 @@ type Ctx = State & {
   saveListeningPosition: (bookId: string, chapter: number, seconds: number) => Promise<void>;
   refreshBackendInsights: () => Promise<void>;
   toggleSaved: (key: string) => void;
+  saveExplanation: (
+    book: Book,
+    chapter: number,
+    passage: string,
+    explanation: string,
+  ) => Promise<void>;
+  setNarrationRate: (rate: number) => void;
   resetDemo: () => void;
   clearLibrary: () => void;
 };
@@ -43,87 +66,153 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY);
       if (raw) setState({ ...initial, ...(JSON.parse(raw) as Partial<State>) });
-    } catch { /* ignore corrupt state */ }
+    } catch {
+      /* ignore corrupt state */
+    }
     loaded.current = true;
     let cancelled = false;
-    void listBooks().then((books) => {
-      if (cancelled) return;
-      setState((s) => ({ ...s, books }));
-      setSource("backend");
-      setBackendMessage(null);
-    }).catch((error: unknown) => {
-      if (cancelled) return;
-      setSource("demo");
-      setBackendMessage(error instanceof Error ? error.message : "Backend unavailable; using sample data.");
-    });
-    return () => { cancelled = true; };
+    void listBooks()
+      .then((books) => {
+        if (cancelled) return;
+        setState((s) => ({ ...s, books }));
+        setSource("backend");
+        setBackendMessage(null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setSource("demo");
+        setBackendMessage(
+          error instanceof Error ? error.message : "Backend unavailable; using sample data.",
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
   useEffect(() => {
     if (loaded.current) localStorage.setItem(KEY, JSON.stringify(state));
     document.documentElement.classList.toggle("dark", state.theme === "dark");
   }, [state]);
 
-  const updateBook = useCallback((id: string, patch: Partial<Book>) =>
-    setState((s) => ({ ...s, books: s.books.map((b) => (b.id === id ? { ...b, ...patch } : b)) })), []);
+  const updateBook = useCallback(
+    (id: string, patch: Partial<Book>) =>
+      setState((s) => ({
+        ...s,
+        books: s.books.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+      })),
+    [],
+  );
 
-  const value = useMemo<Ctx>(() => ({
-    ...state,
-    source,
-    backendMessage,
-    getBook: (id) => state.books.find((b) => b.id === id),
-    updateBook,
-    addBook: (b) => setState((s) => ({ ...s, books: [b, ...s.books] })),
-    removeBook: (id) => setState((s) => ({ ...s, books: s.books.filter((b) => b.id !== id) })),
-    setTheme: (theme) => setState((s) => ({ ...s, theme })),
-    getInsight: async (book, chapter) => {
-      const key = insightKey(book.id, chapter);
-      const cached = state.insights[key];
-      if (cached) return cached;
-      if (source !== "backend" || !book.backend) return null;
-      const insight = await getChapterInsights(book, chapter);
-      if (insight) setState((s) => ({ ...s, insights: { ...s.insights, [key]: insight } }));
-      return insight;
-    },
-    generateInsight: async (book, chapter) => {
-      const key = insightKey(book.id, chapter);
-      const insight = source === "backend" && book.backend
-        ? await generateChapterInsights(book, chapter)
-        : { key, bookId: book.id, chapter, generatedAt: Date.now(), saved: false, content: mockInsight(book, chapter) };
-      setState((s) => ({ ...s, insights: { ...s.insights, [key]: insight } }));
-      return insight;
-    },
-    saveReadingPosition: async (bookId, page) => {
-      const book = state.books.find((item) => item.id === bookId);
-      if (!book) return;
-      setState((s) => ({ ...s, books: s.books.map((item) => item.id === bookId ? { ...item, currentPage: page } : item) }));
-      if (source === "backend" && book.backend) await saveReadingToApi(book, page);
-    },
-    saveListeningPosition: async (bookId, chapter, seconds) => {
-      const book = state.books.find((item) => item.id === bookId);
-      if (!book) return;
-      setState((s) => ({ ...s, books: s.books.map((item) => item.id === bookId ? { ...item, listen: { ...item.listen, chapter, position: seconds } } : item) }));
-      if (source === "backend" && book.backend) await saveListeningToApi(book, chapter, seconds);
-    },
-    refreshBackendInsights: async () => {
-      if (source !== "backend") return;
-      const found: Record<string, ChapterInsight> = {};
-      for (const book of state.books) {
-        for (let index = 0; index < book.chapters.length; index += 1) {
-          const insight = await getChapterInsights(book, index);
-          if (insight) found[insight.key] = insight;
+  const value = useMemo<Ctx>(
+    () => ({
+      ...state,
+      source,
+      backendMessage,
+      getBook: (id) => state.books.find((b) => b.id === id),
+      updateBook,
+      addBook: (b) => setState((s) => ({ ...s, books: [b, ...s.books] })),
+      removeBook: (id) => setState((s) => ({ ...s, books: s.books.filter((b) => b.id !== id) })),
+      setTheme: (theme) => setState((s) => ({ ...s, theme })),
+      getInsight: async (book, chapter) => {
+        const key = insightKey(book.id, chapter);
+        const cached = state.insights[key];
+        if (cached) return cached;
+        if (source !== "backend" || !book.backend) return null;
+        const insight = await getChapterInsights(book, chapter);
+        if (insight) setState((s) => ({ ...s, insights: { ...s.insights, [key]: insight } }));
+        return insight;
+      },
+      generateInsight: async (book, chapter) => {
+        const key = insightKey(book.id, chapter);
+        const insight =
+          source === "backend" && book.backend
+            ? await generateChapterInsights(book, chapter)
+            : {
+                key,
+                bookId: book.id,
+                chapter,
+                generatedAt: Date.now(),
+                saved: false,
+                content: mockInsight(book, chapter),
+              };
+        setState((s) => ({ ...s, insights: { ...s.insights, [key]: insight } }));
+        return insight;
+      },
+      saveReadingPosition: async (bookId, page) => {
+        const book = state.books.find((item) => item.id === bookId);
+        if (!book) return;
+        setState((s) => ({
+          ...s,
+          books: s.books.map((item) =>
+            item.id === bookId ? { ...item, currentPage: page } : item,
+          ),
+        }));
+        if (source === "backend" && book.backend) await saveReadingToApi(book, page);
+      },
+      saveListeningPosition: async (bookId, chapter, seconds) => {
+        const book = state.books.find((item) => item.id === bookId);
+        if (!book) return;
+        setState((s) => ({
+          ...s,
+          books: s.books.map((item) =>
+            item.id === bookId
+              ? { ...item, listen: { ...item.listen, chapter, position: seconds } }
+              : item,
+          ),
+        }));
+        if (source === "backend" && book.backend) await saveListeningToApi(book, chapter, seconds);
+      },
+      refreshBackendInsights: async () => {
+        if (source !== "backend") return;
+        const found: Record<string, ChapterInsight> = {};
+        for (const book of state.books) {
+          for (let index = 0; index < book.chapters.length; index += 1) {
+            const insight = await getChapterInsights(book, index);
+            if (insight) found[insight.key] = insight;
+          }
         }
-      }
-      setState((s) => ({ ...s, insights: { ...s.insights, ...found } }));
-    },
-    toggleSaved: (key) => setState((s) => {
-      const i = s.insights[key];
-      return i ? { ...s, insights: { ...s.insights, [key]: { ...i, saved: !i.saved } } } : s;
+        setState((s) => ({ ...s, insights: { ...s.insights, ...found } }));
+      },
+      toggleSaved: (key) =>
+        setState((s) => {
+          const i = s.insights[key];
+          return i ? { ...s, insights: { ...s.insights, [key]: { ...i, saved: !i.saved } } } : s;
+        }),
+      saveExplanation: async (book, chapter, passage, explanation) => {
+        if (source === "backend" && book.backend)
+          await savePassageExplanation(book, chapter, passage, explanation);
+        const key = insightKey(book.id, chapter);
+        setState((s) => {
+          const cur: ChapterInsight = s.insights[key] ?? {
+            key,
+            bookId: book.id,
+            chapter,
+            generatedAt: Date.now(),
+            saved: true,
+            content: { summary: "", keyPoints: [], concepts: [], takeaways: [], explanations: [] },
+          };
+          const explanations = [
+            ...cur.content.explanations.filter((e) => e.q !== passage),
+            { q: passage, a: explanation },
+          ];
+          return {
+            ...s,
+            insights: {
+              ...s.insights,
+              [key]: { ...cur, saved: true, content: { ...cur.content, explanations } },
+            },
+          };
+        });
+      },
+      setNarrationRate: (narrationRate) => setState((s) => ({ ...s, narrationRate })),
+      resetDemo: () =>
+        setState((s) => ({ ...initial, theme: s.theme, narrationRate: s.narrationRate })),
+      clearLibrary: () => setState((s) => ({ ...s, books: [] })),
     }),
-    resetDemo: () => setState((s) => ({ ...initial, theme: s.theme })),
-    clearLibrary: () => setState((s) => ({ ...s, books: [] })),
-  }), [state, updateBook, source, backendMessage]);
+    [state, updateBook, source, backendMessage],
+  );
 
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }

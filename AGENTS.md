@@ -28,3 +28,11 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Frontend rules (frontend/)
+- Book narration audio is owned only by `NarrationProvider` (src/lib/narration.tsx), mounted in __root above routes; views never create their own book `<audio>`. Why: Reading and Listening must share one player and exact position.
+- Answer audio uses the provider's separate element; it pauses the book first and never resumes it. Only `continueListening()` resumes from the held offset. Why: product rule, no auto-resume.
+- Demo books (no `backend` flag) simulate narration/AI with timers and visible "Demo" labels. Why: honest labelling, all controls testable offline.
+- Never show TTS engine names, chunk numbers or provider internals in UI. Why: spec.
+- Chapter Q&A history stays in reader component memory only, cleared on chapter change. Why: no persistent chat history.
+- Do not edit backend/ from frontend work. Why: backend is a separate contract.
