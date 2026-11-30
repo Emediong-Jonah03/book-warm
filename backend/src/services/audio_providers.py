@@ -41,7 +41,7 @@ def audio_cache_variant() -> str:
     return f"kokoro:{KOKORO_VOICE}:{KOKORO_SPEED}:piper-fallback:ljspeech"
 
 
-def _synthesize_with_kokoro(text: str, target: Path) -> None:
+def _synthesize_with_kokoro(text: str, target: Path) -> Path:
     if not KOKORO_BASE_URL:
         raise RuntimeError("Kokoro-FastAPI URL is not configured")
 
@@ -70,9 +70,10 @@ def _synthesize_with_kokoro(text: str, target: Path) -> None:
     temporary = target.with_suffix(".wav.tmp")
     temporary.write_bytes(response.content)
     temporary.replace(target)
+    return target
 
 
-def _synthesize_with_piper(text: str, target: Path) -> None:
+def _synthesize_with_piper(text: str, target: Path) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(".wav.tmp")
     with _piper_lock:
@@ -80,17 +81,24 @@ def _synthesize_with_piper(text: str, target: Path) -> None:
         with wave.open(str(temporary), "wb") as wav_file:
             voice.synthesize_wav(text, wav_file)
     temporary.replace(target)
+    return target
 
 
-def synthesize_audio(text: str, target: Path) -> None:
+def synthesize_audio(text: str, target: Path) -> Path:
     """Generate WAV audio with Kokoro, falling back to local Piper on failure."""
+    kokoro_target = target.with_name(f"{target.stem}.kokoro.wav")
+    piper_target = target.with_name(f"{target.stem}.piper.wav")
+    if kokoro_target.is_file():
+        return kokoro_target
+    if piper_target.is_file():
+        return piper_target
+
     try:
-        _synthesize_with_kokoro(text, target)
-        return
+        return _synthesize_with_kokoro(text, kokoro_target)
     except Exception as exc:
         logger.warning(
             "Kokoro-FastAPI synthesis failed; falling back to Piper: %s",
             exc,
         )
 
-    _synthesize_with_piper(text, target)
+    return _synthesize_with_piper(text, piper_target)
