@@ -42,6 +42,7 @@ def test_synthesis_falls_back_to_piper_when_kokoro_fails(tmp_path, monkeypatch):
         calls.append(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"piper-wav")
+        return target
 
     monkeypatch.setattr(audio_providers, "_synthesize_with_kokoro", fail_kokoro)
     monkeypatch.setattr(audio_providers, "_synthesize_with_piper", fake_piper)
