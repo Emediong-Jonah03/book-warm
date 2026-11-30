@@ -115,6 +115,12 @@ async def get_audio_chunk(
 
 
 
+page_audio_router = APIRouter(
+    prefix="/api/books",
+    tags=["page-audio"],
+)
+
+
 class PageAudioPrepareResponse(BaseModel):
     book_id: uuid.UUID
     page_number: int
