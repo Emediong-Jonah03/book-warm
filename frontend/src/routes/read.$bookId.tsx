@@ -53,6 +53,9 @@ function Reader() {
   const [playing, setPlaying] = useState(false);
   const [audioError, setAudioError] = useState("");
   const [audioTime, setAudioTime] = useState(book?.listen.position ?? 0);
+  const [audioChunks, setAudioChunks] = useState<number[]>([]);
+  const [audioChunkIndex, setAudioChunkIndex] = useState(0);
+  const [audioChapterId, setAudioChapterId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [Pdf, setPdf] = useState<{
     Document: React.ComponentType<any>;
@@ -60,6 +63,8 @@ function Reader() {
   } | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const lastAudioSave = useRef(-1);
+  const audioChunksRef = useRef<number[]>([]);
+  const audioChunkIndexRef = useRef(0);
   const chapterIndex = book ? chapterForPage(book, page) : 0;
   const chapter = book?.chapters[chapterIndex];
   const demo = source === "demo" || !book?.backend;
@@ -189,6 +194,24 @@ function Reader() {
       setAsking(false);
     }
   };
+  const playChunk = async (chapterId: string, chunks: number[], index: number) => {
+    const element = audio.current;
+    const segment = chunks[index];
+    if (!element || segment === undefined) {
+      setPlaying(false);
+      return;
+    }
+    audioChunksRef.current = chunks;
+    audioChunkIndexRef.current = index;
+    setAudioChunks(chunks);
+    setAudioChunkIndex(index);
+    setAudioChapterId(chapterId);
+    element.src = chapterAudioUrl(chapterId, segment);
+    element.load();
+    await element.play();
+    setPlaying(true);
+  };
+
   const startListening = async () => {
     setListening(true);
     setAudioError("");
@@ -201,11 +224,26 @@ function Reader() {
       const result = await prepareChapterAudio(chapter.id);
       if (result.available_chunks.length === 0)
         throw new Error("Narration is being prepared. Try again shortly.");
-      audio.current?.setAttribute("src", chapterAudioUrl(chapter.id, result.available_chunks[0]!));
-      await audio.current?.play();
-      setPlaying(true);
+      await playChunk(chapter.id, result.available_chunks, 0);
     } catch (e) {
+      setPlaying(false);
       setAudioError(e instanceof Error ? e.message : "Narration could not start");
+    }
+  };
+
+  const advanceAudioChunk = async () => {
+    const nextIndex = audioChunkIndexRef.current + 1;
+    const chunks = audioChunksRef.current;
+    const chapterId = audioChapterId;
+    if (!chapterId || nextIndex >= chunks.length) {
+      setPlaying(false);
+      return;
+    }
+    try {
+      await playChunk(chapterId, chunks, nextIndex);
+    } catch (e) {
+      setPlaying(false);
+      setAudioError(e instanceof Error ? e.message : "The next narration segment could not play");
     }
   };
   const togglePlay = async () => {
@@ -240,6 +278,26 @@ function Reader() {
           Listen
         </Button>
       </div>
+      <audio
+        ref={audio}
+        preload="auto"
+        onTimeUpdate={() => {
+          const seconds = audio.current?.currentTime ?? 0;
+          setAudioTime(seconds);
+          if (!demo && Math.floor(seconds / 10) !== Math.floor(lastAudioSave.current / 10)) {
+            lastAudioSave.current = seconds;
+            void saveListeningPosition(book.id, chapterIndex, seconds).catch(() => {});
+          }
+        }}
+        onEnded={advanceAudioChunk}
+        onError={() => {
+          if (playing) {
+            setPlaying(false);
+            setAudioError("This narration segment could not be loaded.");
+          }
+        }}
+        className="hidden"
+      />
       {listening ? (
         <section className="mx-auto max-w-xl py-16 text-center">
           <div className="mx-auto mb-6 grid h-36 w-36 place-items-center rounded-full bg-primary/10 text-primary">
@@ -247,20 +305,6 @@ function Reader() {
           </div>
           <p className="text-sm text-muted-foreground">Listening mode · {chapter?.title}</p>
           <h1 className="mt-2 font-serif text-3xl">{book.title}</h1>
-          <audio
-            ref={audio}
-            onTimeUpdate={() => {
-              const seconds = audio.current?.currentTime ?? 0;
-              setAudioTime(seconds);
-              if (!demo && Math.floor(seconds / 10) !== Math.floor(lastAudioSave.current / 10)) {
-                lastAudioSave.current = seconds;
-                void saveListeningPosition(book.id, chapterIndex, seconds).catch(() => {});
-              }
-            }}
-            onEnded={() => setPlaying(false)}
-            onError={() => setPlaying(false)}
-            className="hidden"
-          />
           <div className="mx-auto mt-7 flex max-w-sm items-center gap-3">
             <span className="text-xs tabular-nums">{formatTime(audioTime)}</span>
             <input aria-label="Narration position" type="range" min="0" max={Math.max(audio.current?.duration || audioTime + 1, 1)} value={Math.min(audioTime, audio.current?.duration || audioTime + 1)} onChange={(event) => { const seconds = Number(event.target.value); if (audio.current) audio.current.currentTime = seconds; setAudioTime(seconds); }} className="flex-1 accent-primary" />
@@ -271,8 +315,6 @@ function Reader() {
               variant="outline"
               onClick={() => {
                 setListening(false);
-                audio.current?.pause();
-                setPlaying(false);
               }}
             >
               Exit listening
