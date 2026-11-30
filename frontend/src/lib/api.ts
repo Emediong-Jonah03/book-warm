@@ -239,3 +239,15 @@ export async function answerAudio(book: Book, chapterIndex: number, text: string
   }
   return URL.createObjectURL(await response.blob());
 }
+
+
+export async function preparePageAudio(bookId: string, pageNumber: number) {
+  return request<{ book_id: string; page_number: number; status: string; total_chunks: number; available_chunks: number[] }>(
+    `/api/books/${bookId}/pages/${pageNumber}/audio/prepare`,
+    { method: "POST" },
+  );
+}
+
+export function pageAudioUrl(bookId: string, pageNumber: number, chunkIndex: number) {
+  return `${API_BASE}/api/books/${bookId}/pages/${pageNumber}/audio/${chunkIndex}`;
+}

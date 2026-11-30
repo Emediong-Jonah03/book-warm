@@ -112,3 +112,75 @@ async def get_audio_chunk(
         media_type="audio/wav",
         filename=audio_path.name,
     )
+
+
+
+page_audio_router = APIRouter(
+    prefix="/api/books",
+    tags=["page-audio"],
+)
+
+
+class PageAudioPrepareResponse(BaseModel):
+    book_id: uuid.UUID
+    page_number: int
+    status: Literal["pending", "processing", "completed", "failed"]
+    total_chunks: int
+    available_chunks: list[int]
+
+
+@page_audio_router.post(
+    "/{book_id}/pages/{page_number}/audio/prepare",
+    response_model=PageAudioPrepareResponse,
+)
+async def prepare_page_audio(
+    book_id: uuid.UUID,
+    page_number: int,
+    db: AsyncSession = Depends(get_db),
+) -> PageAudioPrepareResponse:
+    if page_number < 1:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Page number must be positive")
+    try:
+        result = await audio_service.prepare_page_audio(
+            db=db,
+            book_id=book_id,
+            page_number=page_number,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Audio narration is not available",
+        ) from exc
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Book or PDF page not found")
+    return PageAudioPrepareResponse(**result)
+
+
+@page_audio_router.get("/{book_id}/pages/{page_number}/audio/{chunk_index}")
+async def get_page_audio_chunk(
+    book_id: uuid.UUID,
+    page_number: int,
+    chunk_index: int,
+    db: AsyncSession = Depends(get_db),
+):
+    if page_number < 1 or chunk_index < 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Page and chunk indexes must be positive")
+    try:
+        audio_path = await audio_service.get_page_audio_chunk_path(
+            db=db,
+            book_id=book_id,
+            page_number=page_number,
+            chunk_index=chunk_index,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Audio narration is not available",
+        ) from exc
+    if audio_path is None or not audio_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page audio chunk not found")
+    return FileResponse(path=audio_path, media_type="audio/wav", filename=audio_path.name)

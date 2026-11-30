@@ -27,10 +27,10 @@ import {
 } from "@/lib/books";
 import {
   askChapterQuestion,
-  chapterAudioUrl,
+  pageAudioUrl,
   explainPassage,
   pdfUrl,
-  prepareChapterAudio,
+  preparePageAudio,
   savePassageExplanation,
 } from "@/lib/api";
 
@@ -53,6 +53,9 @@ function Reader() {
   const [playing, setPlaying] = useState(false);
   const [audioError, setAudioError] = useState("");
   const [audioTime, setAudioTime] = useState(book?.listen.position ?? 0);
+  const [audioChunks, setAudioChunks] = useState<number[]>([]);
+  const [audioChunkIndex, setAudioChunkIndex] = useState(0);
+  const [audioPageNumber, setAudioPageNumber] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
   const [Pdf, setPdf] = useState<{
     Document: React.ComponentType<any>;
@@ -60,6 +63,8 @@ function Reader() {
   } | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const lastAudioSave = useRef(-1);
+  const audioChunksRef = useRef<number[]>([]);
+  const audioChunkIndexRef = useRef(0);\n  const audioPageRef = useRef<number | null>(null);\n  const audioRequestId = useRef(0);
   const chapterIndex = book ? chapterForPage(book, page) : 0;
   const chapter = book?.chapters[chapterIndex];
   const demo = source === "demo" || !book?.backend;
@@ -110,6 +115,11 @@ function Reader() {
     document.addEventListener("mouseup", onSelect);
     return () => document.removeEventListener("mouseup", onSelect);
   }, []);
+
+  useEffect(() => {
+    if (!playing || audioPageNumber === null || audioPageNumber === page) return;
+    void startPageNarration(page);
+  }, [page, playing, audioPageNumber]);
 
   if (!book)
     return (
@@ -189,25 +199,79 @@ function Reader() {
       setAsking(false);
     }
   };
-  const startListening = async () => {
-    setListening(true);
-    setAudioError("");
+  const playPageChunk = async (pageNumber: number, chunks: number[], index: number) => {
+    const element = audio.current;
+    const segment = chunks[index];
+    if (!element || segment === undefined) {
+      setPlaying(false);
+      return;
+    }
+    audioChunksRef.current = chunks;
+    audioChunkIndexRef.current = index;
+    audioPageRef.current = pageNumber;
+    setAudioChunks(chunks);
+    setAudioChunkIndex(index);
+    setAudioPageNumber(pageNumber);
+    element.src = pageAudioUrl(book.id, pageNumber, segment);
+    element.load();
+    await element.play();
+    setPlaying(true);
+  };
+
+  const startPageNarration = async (pageNumber: number) => {
     if (demo) {
       setAudioError("Connect the backend to prepare narration.");
       return;
     }
+    const requestId = ++audioRequestId.current;
     try {
-      if (!chapter?.id) throw new Error("Chapter is missing its backend ID.");
-      const result = await prepareChapterAudio(chapter.id);
-      if (result.available_chunks.length === 0)
-        throw new Error("Narration is being prepared. Try again shortly.");
-      audio.current?.setAttribute("src", chapterAudioUrl(chapter.id, result.available_chunks[0]!));
-      await audio.current?.play();
-      setPlaying(true);
+      const result = await preparePageAudio(book.id, pageNumber);
+      if (requestId !== audioRequestId.current) return;
+      if (result.total_chunks === 0)
+        throw new Error(`Page ${pageNumber} does not contain readable text for narration.`);
+      const chunks = Array.from({ length: result.total_chunks }, (_, index) => index);
+      await playPageChunk(pageNumber, chunks, 0);
+      setAudioError("");
     } catch (e) {
+      if (requestId !== audioRequestId.current) return;
+      setPlaying(false);
       setAudioError(e instanceof Error ? e.message : "Narration could not start");
     }
   };
+
+  const startListening = async () => {
+    setListening(true);
+    setAudioError("");
+    await startPageNarration(page);
+  };
+
+  const advanceAudioChunk = async () => {
+    const nextIndex = audioChunkIndexRef.current + 1;
+    const chunks = audioChunksRef.current;
+    const pageNumber = audioPageRef.current;
+    if (pageNumber === null) {
+      setPlaying(false);
+      return;
+    }
+    if (nextIndex >= chunks.length) {
+      const nextPage = pageNumber + 1;
+      if (nextPage <= book.totalPages) {
+        setPlaying(false);
+        setPage(nextPage);
+        await startPageNarration(nextPage);
+      } else {
+        setPlaying(false);
+      }
+      return;
+    }
+    try {
+      await playPageChunk(pageNumber, chunks, nextIndex);
+    } catch (e) {
+      setPlaying(false);
+      setAudioError(e instanceof Error ? e.message : "The next narration segment could not play");
+    }
+  };
+
   const togglePlay = async () => {
     if (!audio.current) return;
     if (playing) {
@@ -240,6 +304,26 @@ function Reader() {
           Listen
         </Button>
       </div>
+      <audio
+        ref={audio}
+        preload="auto"
+        onTimeUpdate={() => {
+          const seconds = audio.current?.currentTime ?? 0;
+          setAudioTime(seconds);
+          if (!demo && Math.floor(seconds / 10) !== Math.floor(lastAudioSave.current / 10)) {
+            lastAudioSave.current = seconds;
+            void saveListeningPosition(book.id, chapterIndex, seconds).catch(() => {});
+          }
+        }}
+        onEnded={advanceAudioChunk}
+        onError={() => {
+          if (playing) {
+            setPlaying(false);
+            setAudioError("This narration segment could not be loaded.");
+          }
+        }}
+        className="hidden"
+      />
       {listening ? (
         <section className="mx-auto max-w-xl py-16 text-center">
           <div className="mx-auto mb-6 grid h-36 w-36 place-items-center rounded-full bg-primary/10 text-primary">
@@ -247,20 +331,6 @@ function Reader() {
           </div>
           <p className="text-sm text-muted-foreground">Listening mode · {chapter?.title}</p>
           <h1 className="mt-2 font-serif text-3xl">{book.title}</h1>
-          <audio
-            ref={audio}
-            onTimeUpdate={() => {
-              const seconds = audio.current?.currentTime ?? 0;
-              setAudioTime(seconds);
-              if (!demo && Math.floor(seconds / 10) !== Math.floor(lastAudioSave.current / 10)) {
-                lastAudioSave.current = seconds;
-                void saveListeningPosition(book.id, chapterIndex, seconds).catch(() => {});
-              }
-            }}
-            onEnded={() => setPlaying(false)}
-            onError={() => setPlaying(false)}
-            className="hidden"
-          />
           <div className="mx-auto mt-7 flex max-w-sm items-center gap-3">
             <span className="text-xs tabular-nums">{formatTime(audioTime)}</span>
             <input aria-label="Narration position" type="range" min="0" max={Math.max(audio.current?.duration || audioTime + 1, 1)} value={Math.min(audioTime, audio.current?.duration || audioTime + 1)} onChange={(event) => { const seconds = Number(event.target.value); if (audio.current) audio.current.currentTime = seconds; setAudioTime(seconds); }} className="flex-1 accent-primary" />
@@ -271,8 +341,6 @@ function Reader() {
               variant="outline"
               onClick={() => {
                 setListening(false);
-                audio.current?.pause();
-                setPlaying(false);
               }}
             >
               Exit listening
