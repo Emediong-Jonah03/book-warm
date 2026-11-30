@@ -116,6 +116,11 @@ function Reader() {
     return () => document.removeEventListener("mouseup", onSelect);
   }, []);
 
+  useEffect(() => {
+    if (!playing || audioPageNumber === null || audioPageNumber === page) return;
+    void startPageNarration(page);
+  }, [page, playing, audioPageNumber]);
+
   if (!book)
     return (
       <div className="p-12">
@@ -532,9 +537,4 @@ function Reader() {
       )}
     </div>
   );
-}  useEffect(() => {
-    if (!playing || audioPageNumber === null || audioPageNumber === page) return;
-    void startPageNarration(page);
-  }, [page, playing, audioPageNumber]);
-
-
+}
