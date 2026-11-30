@@ -256,11 +256,6 @@ function Reader() {
     }
   };
 
-  useEffect(() => {
-    if (!playing || audioPageNumber === null || audioPageNumber === page) return;
-    void startPageNarration(page);
-  }, [page, playing, audioPageNumber]);
-
   const togglePlay = async () => {
     if (!audio.current) return;
     if (playing) {
@@ -537,4 +532,9 @@ function Reader() {
       )}
     </div>
   );
-}
+}  useEffect(() => {
+    if (!playing || audioPageNumber === null || audioPageNumber === page) return;
+    void startPageNarration(page);
+  }, [page, playing, audioPageNumber]);
+
+
