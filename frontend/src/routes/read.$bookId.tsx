@@ -249,8 +249,19 @@ function Reader() {
     const nextIndex = audioChunkIndexRef.current + 1;
     const chunks = audioChunksRef.current;
     const pageNumber = audioPageRef.current;
-    if (pageNumber === null || nextIndex >= chunks.length) {
+    if (pageNumber === null) {
       setPlaying(false);
+      return;
+    }
+    if (nextIndex >= chunks.length) {
+      const nextPage = pageNumber + 1;
+      if (nextPage <= book.totalPages) {
+        setPlaying(false);
+        setPage(nextPage);
+        await startPageNarration(nextPage);
+      } else {
+        setPlaying(false);
+      }
       return;
     }
     try {
