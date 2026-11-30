@@ -51,5 +51,5 @@ async def health():
 app.include_router(books.router)
 app.include_router(chapters.router)
 app.include_router(insights.router)
-app.include_router(audio.router)
+app.include_router(audio.router)\napp.include_router(audio.page_audio_router)
 app.include_router(questions.router)
