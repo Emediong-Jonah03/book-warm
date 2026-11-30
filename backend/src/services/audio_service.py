@@ -8,9 +8,11 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import AUDIO_DIR, BACKEND_ROOT
-from models.data_tables import Chapter
-from services.book_service import get_chapter_by_id
+import pymupdf
+
+from core.config import AUDIO_DIR, BACKEND_ROOT, BOOKS_DIR
+from models.data_tables import Book, Chapter
+from services.book_service import get_chapter_by_id, get_book_by_id
 
 VOICE_MODEL = BACKEND_ROOT / "models" / "piper" / "ljspeech.onnx"
 VOICE_CONFIG = BACKEND_ROOT / "models" / "piper" / "ljspeech.onnx.json"
@@ -131,3 +133,91 @@ async def synthesize_answer_text(answer: str, *, book_id: str | None = None) -> 
         except FileNotFoundError as exc:
             raise RuntimeError("Piper voice model is not installed") from exc
     return target
+
+
+
+def _page_audio_paths(book_id: str, page_number: int, text: str) -> tuple[list[str], list[Path]]:
+    chunks = _split_text(text)
+    fingerprint = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    directory = AUDIO_DIR / str(book_id) / "pages" / str(page_number)
+    return chunks, [directory / f"{fingerprint}-{index}.wav" for index in range(len(chunks))]
+
+
+async def get_book_page_text(
+    db: AsyncSession,
+    *,
+    book_id,
+    page_number: int,
+) -> str | None:
+    book = await get_book_by_id(db=db, book_id=book_id)
+    if book is None:
+        return None
+    if book.total_pages is not None and page_number > book.total_pages:
+        raise ValueError("Page number exceeds the book's page count")
+
+    pdf_path = Path(book.file_path).resolve()
+    try:
+        pdf_path.relative_to(BOOKS_DIR.resolve())
+    except ValueError:
+        return None
+    if not pdf_path.is_file():
+        return None
+
+    def extract_page() -> str:
+        with pymupdf.open(pdf_path) as document:
+            if page_number < 1 or page_number > document.page_count:
+                raise ValueError("Page number is outside the PDF")
+            return document.load_page(page_number - 1).get_text("text").strip()
+
+    return await asyncio.to_thread(extract_page)
+
+
+async def prepare_page_audio(
+    db: AsyncSession,
+    *,
+    book_id,
+    page_number: int,
+):
+    text = await get_book_page_text(db, book_id=book_id, page_number=page_number)
+    if text is None:
+        return None
+    chunks, paths = _page_audio_paths(str(book_id), page_number, text)
+    try:
+        if chunks and not paths[0].is_file():
+            await asyncio.to_thread(_synthesize, chunks[0], paths[0])
+    except FileNotFoundError as exc:
+        raise RuntimeError("Piper voice model is not installed") from exc
+    available_chunks = [index for index, path in enumerate(paths) if path.is_file()]
+    return {
+        "book_id": book_id,
+        "page_number": page_number,
+        "status": (
+            "failed" if not paths else
+            "completed" if len(available_chunks) == len(paths) else
+            "processing"
+        ),
+        "total_chunks": len(paths),
+        "available_chunks": available_chunks,
+    }
+
+
+async def get_page_audio_chunk_path(
+    db: AsyncSession,
+    *,
+    book_id,
+    page_number: int,
+    chunk_index: int,
+) -> Path | None:
+    text = await get_book_page_text(db, book_id=book_id, page_number=page_number)
+    if text is None:
+        return None
+    chunks, paths = _page_audio_paths(str(book_id), page_number, text)
+    if chunk_index < 0 or chunk_index >= len(paths):
+        return None
+    path = paths[chunk_index]
+    if not path.is_file():
+        try:
+            await asyncio.to_thread(_synthesize, chunks[chunk_index], path)
+        except FileNotFoundError as exc:
+            raise RuntimeError("Piper voice model is not installed") from exc
+    return path
