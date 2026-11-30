@@ -222,9 +222,12 @@ function Reader() {
     try {
       if (!chapter?.id) throw new Error("Chapter is missing its backend ID.");
       const result = await prepareChapterAudio(chapter.id);
-      if (result.available_chunks.length === 0)
-        throw new Error("Narration is being prepared. Try again shortly.");
-      await playChunk(chapter.id, result.available_chunks, 0);
+      if (result.total_chunks === 0)
+        throw new Error("This chapter does not contain text available for narration.");
+      // The backend synthesizes later chunks on demand when their URLs are requested.
+      // Queue every segment, not only the first file that is already cached.
+      const chunks = Array.from({ length: result.total_chunks }, (_, index) => index);
+      await playChunk(chapter.id, chunks, 0);
     } catch (e) {
       setPlaying(false);
       setAudioError(e instanceof Error ? e.message : "Narration could not start");
