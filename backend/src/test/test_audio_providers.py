@@ -23,7 +23,7 @@ def test_kokoro_provider_writes_wav_atomically(tmp_path, monkeypatch):
     monkeypatch.setattr(audio_providers, "KOKORO_BASE_URL", "http://localhost:8880/")
     monkeypatch.setattr(audio_providers.httpx, "post", fake_post)
 
-    target = tmp_path / "page" / "0.wav"
+    target = tmp_path / "page" / "0.kokoro.wav"
     audio_providers._synthesize_with_kokoro("Hello reader.", target)
 
     assert target.read_bytes() == FakeResponse.content
@@ -47,7 +47,8 @@ def test_synthesis_falls_back_to_piper_when_kokoro_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(audio_providers, "_synthesize_with_piper", fake_piper)
 
     target = tmp_path / "fallback.wav"
-    audio_providers.synthesize_audio("Hello reader.", target)
+    result = audio_providers.synthesize_audio("Hello reader.", target)
 
-    assert calls == [target]
-    assert target.read_bytes() == b"piper-wav"
+    assert calls == [tmp_path / "fallback.piper.wav"]
+    assert result == tmp_path / "fallback.piper.wav"
+    assert result.read_bytes() == b"piper-wav"
