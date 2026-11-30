@@ -40,8 +40,16 @@ def _split_text(text: str, max_chars: int = 700) -> list[str]:
     return chunks
 
 
-def _synthesize(text: str, target: Path) -> None:
-    synthesize_audio(text, target)
+def _cached_audio_path(target: Path) -> Path | None:
+    for provider in ("kokoro", "piper"):
+        candidate = target.with_name(f"{target.stem}.{provider}.wav")
+        if candidate.is_file():
+            return candidate
+    return target if target.is_file() else None
+
+
+def _synthesize(text: str, target: Path) -> Path:
+    return synthesize_audio(text, target)
 
 
 def _chapter_audio_paths(chapter: Chapter) -> tuple[str, list[Path]]:
@@ -64,7 +72,10 @@ async def prepare_chapter_audio(db: AsyncSession, *, chapter_id):
             await asyncio.to_thread(_synthesize, chunks[0], paths[0])
     except FileNotFoundError as exc:
         raise RuntimeError("Piper voice model is not installed") from exc
-    available_chunks = [index for index, path in enumerate(paths) if path.is_file()]
+    available_chunks = [
+        index for index, path in enumerate(paths)
+        if _cached_audio_path(path) is not None
+    ]
     return {
         "chapter_id": chapter.id,
         "status": (
@@ -90,10 +101,10 @@ async def get_audio_chunk_path(
     _, paths = _chapter_audio_paths(chapter)
     if chunk_index >= len(paths):
         return None
-    path = paths[chunk_index]
-    if not path.is_file():
+    path = _cached_audio_path(paths[chunk_index])
+    if path is None:
         try:
-            await asyncio.to_thread(_synthesize, chunks[chunk_index], path)
+            path = await asyncio.to_thread(_synthesize, chunks[chunk_index], paths[chunk_index])
         except FileNotFoundError as exc:
             raise RuntimeError("Piper voice model is not installed") from exc
     return path
@@ -110,12 +121,13 @@ async def synthesize_answer_text(answer: str, *, book_id: str | None = None) -> 
         target = AUDIO_DIR / str(book_id) / "answers" / f"{digest}.wav"
     else:
         target = AUDIO_DIR / "answers" / f"{digest}.wav"
-    if not target.is_file():
-        try:
-            await asyncio.to_thread(_synthesize, normalized, target)
-        except FileNotFoundError as exc:
-            raise RuntimeError("Piper voice model is not installed") from exc
-    return target
+    cached_path = _cached_audio_path(target)
+    if cached_path is not None:
+        return cached_path
+    try:
+        return await asyncio.to_thread(_synthesize, normalized, target)
+    except FileNotFoundError as exc:
+        raise RuntimeError("Piper voice model is not installed") from exc
 
 
 
@@ -199,10 +211,10 @@ async def get_page_audio_chunk_path(
     chunks, paths = _page_audio_paths(str(book_id), page_number, text)
     if chunk_index < 0 or chunk_index >= len(paths):
         return None
-    path = paths[chunk_index]
-    if not path.is_file():
+    path = _cached_audio_path(paths[chunk_index])
+    if path is None:
         try:
-            await asyncio.to_thread(_synthesize, chunks[chunk_index], path)
+            path = await asyncio.to_thread(_synthesize, chunks[chunk_index], paths[chunk_index])
         except FileNotFoundError as exc:
             raise RuntimeError("Piper voice model is not installed") from exc
     return path
