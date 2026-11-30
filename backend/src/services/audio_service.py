@@ -180,11 +180,14 @@ async def prepare_page_audio(
         return None
     chunks, paths = _page_audio_paths(str(book_id), page_number, text)
     try:
-        if chunks and not paths[0].is_file():
+        if chunks and _cached_audio_path(paths[0]) is None:
             await asyncio.to_thread(_synthesize, chunks[0], paths[0])
     except FileNotFoundError as exc:
         raise RuntimeError("Piper voice model is not installed") from exc
-    available_chunks = [index for index, path in enumerate(paths) if path.is_file()]
+    available_chunks = [
+        index for index, path in enumerate(paths)
+        if _cached_audio_path(path) is not None
+    ]
     return {
         "book_id": book_id,
         "page_number": page_number,
