@@ -219,7 +219,8 @@ async def get_page_audio_chunk_path(
     path = _cached_audio_path(paths[chunk_index])
     if path is None:
         try:
-            path = await asyncio.to_thread(_synthesize, chunks[chunk_index], paths[chunk_index])
+            await asyncio.to_thread(_synthesize, chunks[chunk_index], paths[chunk_index])
+            path = _cached_audio_path(paths[chunk_index]) or paths[chunk_index]
         except FileNotFoundError as exc:
             raise RuntimeError("Piper voice model is not installed") from exc
     return path
