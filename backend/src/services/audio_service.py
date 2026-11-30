@@ -68,7 +68,7 @@ async def prepare_chapter_audio(db: AsyncSession, *, chapter_id):
     chunks = _split_text(chapter.extracted_text or "")
     _, paths = _chapter_audio_paths(chapter)
     try:
-        if chunks and not paths[0].is_file():
+        if chunks and _cached_audio_path(paths[0]) is None:
             await asyncio.to_thread(_synthesize, chunks[0], paths[0])
     except FileNotFoundError as exc:
         raise RuntimeError("Piper voice model is not installed") from exc
