@@ -1,7 +1,7 @@
 # Book Warm backend
 
 FastAPI application for local PDF import, chapter storage, on-demand AI, and
-offline Piper narration. Run commands from this directory.
+page-aware narration through Kokoro-FastAPI, with offline Piper fallback. Run commands from this directory.
 
 ## Local setup
 
@@ -13,8 +13,15 @@ offline Piper narration. Run commands from this directory.
 5. Apply schema changes with `uv run alembic upgrade head`.
 6. Start the API with `PYTHONPATH=src uv run uvicorn main:app --reload`.
 
-The local LJSpeech Piper model and its matching JSON config belong in
-`models/piper/`. PDF copies and generated audio are stored in `storage/` and are
+Run Kokoro-FastAPI as a separate service (default URL
+`http://127.0.0.1:8880`) and configure `KOKORO_BASE_URL`, `KOKORO_VOICE`,
+and optionally `KOKORO_API_KEY` in `.env`. Book Warm calls its
+OpenAI-compatible `POST /v1/audio/speech` endpoint and requests WAV output.
+Kokoro is the primary narrator. If it is unreachable or returns an error, the
+backend falls back to the local LJSpeech Piper model. The Piper model and its
+matching JSON config belong in `models/piper/`; keep them installed for
+offline fallback. Audio cache keys include the selected voice/speed settings
+so changing narration settings does not reuse audio generated with old settings. PDF copies and generated audio are stored in `storage/` and are
 ignored by Git. Text-based PDFs are supported; scanned PDFs without an embedded
 text layer need OCR, which is not included in v1.
 
@@ -33,7 +40,8 @@ text layer need OCR, which is not included in v1.
   `HF_MODEL_ID` after benchmarking `Qwen/Qwen3-30B-A3B-Instruct-2507` and
   `Qwen/Qwen3-4B-Thinking-2507` on the same real chapter. No model is selected
   automatically, and no AI request is made during import or chapter opening.
-- Chapter audio endpoints synthesize locally with the shared Piper service.
+- Chapter and PDF-page audio endpoints use the shared TTS provider service.
+Kokoro-FastAPI is primary; Piper is the local fallback.
 
 ## Checks
 
