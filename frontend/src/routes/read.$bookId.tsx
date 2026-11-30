@@ -27,10 +27,10 @@ import {
 } from "@/lib/books";
 import {
   askChapterQuestion,
-  chapterAudioUrl,
+  pageAudioUrl,
   explainPassage,
   pdfUrl,
-  prepareChapterAudio,
+  preparePageAudio,
   savePassageExplanation,
 } from "@/lib/api";
 
@@ -55,7 +55,7 @@ function Reader() {
   const [audioTime, setAudioTime] = useState(book?.listen.position ?? 0);
   const [audioChunks, setAudioChunks] = useState<number[]>([]);
   const [audioChunkIndex, setAudioChunkIndex] = useState(0);
-  const [audioChapterId, setAudioChapterId] = useState<string | null>(null);
+  const [audioPageNumber, setAudioPageNumber] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
   const [Pdf, setPdf] = useState<{
     Document: React.ComponentType<any>;
@@ -64,7 +64,7 @@ function Reader() {
   const audio = useRef<HTMLAudioElement>(null);
   const lastAudioSave = useRef(-1);
   const audioChunksRef = useRef<number[]>([]);
-  const audioChunkIndexRef = useRef(0);
+  const audioChunkIndexRef = useRef(0);\n  const audioPageRef = useRef<number | null>(null);\n  const audioRequestId = useRef(0);
   const chapterIndex = book ? chapterForPage(book, page) : 0;
   const chapter = book?.chapters[chapterIndex];
   const demo = source === "demo" || !book?.backend;
@@ -194,7 +194,7 @@ function Reader() {
       setAsking(false);
     }
   };
-  const playChunk = async (chapterId: string, chunks: number[], index: number) => {
+  const playPageChunk = async (pageNumber: number, chunks: number[], index: number) => {
     const element = audio.current;
     const segment = chunks[index];
     if (!element || segment === undefined) {
@@ -203,52 +203,64 @@ function Reader() {
     }
     audioChunksRef.current = chunks;
     audioChunkIndexRef.current = index;
+    audioPageRef.current = pageNumber;
     setAudioChunks(chunks);
     setAudioChunkIndex(index);
-    setAudioChapterId(chapterId);
-    element.src = chapterAudioUrl(chapterId, segment);
+    setAudioPageNumber(pageNumber);
+    element.src = pageAudioUrl(book.id, pageNumber, segment);
     element.load();
     await element.play();
     setPlaying(true);
   };
 
-  const startListening = async () => {
-    setListening(true);
-    setAudioError("");
+  const startPageNarration = async (pageNumber: number) => {
     if (demo) {
       setAudioError("Connect the backend to prepare narration.");
       return;
     }
+    const requestId = ++audioRequestId.current;
     try {
-      if (!chapter?.id) throw new Error("Chapter is missing its backend ID.");
-      const result = await prepareChapterAudio(chapter.id);
+      const result = await preparePageAudio(book.id, pageNumber);
+      if (requestId !== audioRequestId.current) return;
       if (result.total_chunks === 0)
-        throw new Error("This chapter does not contain text available for narration.");
-      // The backend synthesizes later chunks on demand when their URLs are requested.
-      // Queue every segment, not only the first file that is already cached.
+        throw new Error(`Page ${pageNumber} does not contain readable text for narration.`);
       const chunks = Array.from({ length: result.total_chunks }, (_, index) => index);
-      await playChunk(chapter.id, chunks, 0);
+      await playPageChunk(pageNumber, chunks, 0);
+      setAudioError("");
     } catch (e) {
+      if (requestId !== audioRequestId.current) return;
       setPlaying(false);
       setAudioError(e instanceof Error ? e.message : "Narration could not start");
     }
   };
 
+  const startListening = async () => {
+    setListening(true);
+    setAudioError("");
+    await startPageNarration(page);
+  };
+
   const advanceAudioChunk = async () => {
     const nextIndex = audioChunkIndexRef.current + 1;
     const chunks = audioChunksRef.current;
-    const chapterId = audioChapterId;
-    if (!chapterId || nextIndex >= chunks.length) {
+    const pageNumber = audioPageRef.current;
+    if (pageNumber === null || nextIndex >= chunks.length) {
       setPlaying(false);
       return;
     }
     try {
-      await playChunk(chapterId, chunks, nextIndex);
+      await playPageChunk(pageNumber, chunks, nextIndex);
     } catch (e) {
       setPlaying(false);
       setAudioError(e instanceof Error ? e.message : "The next narration segment could not play");
     }
   };
+
+  useEffect(() => {
+    if (!playing || audioPageNumber === null || audioPageNumber === page) return;
+    void startPageNarration(page);
+  }, [page, playing, audioPageNumber]);
+
   const togglePlay = async () => {
     if (!audio.current) return;
     if (playing) {
