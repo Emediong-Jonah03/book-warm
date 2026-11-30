@@ -1,50 +1,47 @@
+
 import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ProcessingStatus = Literal["pending", "processing", "completed", "failed"]
 
 
-class BookBase(BaseModel):
-    title: str = Field(..., min_length=1, max_length=300)
-    author: str = Field(..., min_length=1, max_length=255)
-    file_path: str = Field(..., min_length=1)
+class SchemaBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+class BookBase(SchemaBase):
+    title: str = Field(..., min_length=1, max_length=255)
+    author: str | None = Field(default=None, max_length=255)
     total_pages: int | None = Field(default=None, ge=1)
     current_page: int = Field(default=1, ge=1)
-    chapter_id: uuid.UUID | None = None
+    current_chapter_id: uuid.UUID | None = None
     listening_chapter_id: uuid.UUID | None = None
     listening_position_seconds: float = Field(default=0.0, ge=0.0)
 
 
-class BookCreate(BookBase):
-    pass
+class BookCreate(SchemaBase):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    author: str | None = Field(default=None, max_length=255)
 
 
-class BookUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=300)
-    author: str | None = Field(default=None, min_length=1, max_length=255)
+class BookUpdate(SchemaBase):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    author: str | None = Field(default=None, max_length=255)
     file_path: str | None = Field(default=None, min_length=1)
     total_pages: int | None = Field(default=None, ge=1)
     current_page: int | None = Field(default=None, ge=1)
-    chapter_id: uuid.UUID | None = None
+    current_chapter_id: uuid.UUID | None = None
     listening_chapter_id: uuid.UUID | None = None
     listening_position_seconds: float | None = Field(default=None, ge=0.0)
 
 
 class BookRead(BookBase):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     created_at: datetime
 
-
-# --- Chapter ---
-
-
-class ChapterBase(BaseModel):
-    book_id: uuid.UUID
+class ChapterBase(SchemaBase):
     title: str = Field(..., min_length=1, max_length=255)
     chapter_number: int = Field(..., ge=1)
     start_page: int | None = Field(default=None, ge=1)
@@ -54,12 +51,23 @@ class ChapterBase(BaseModel):
     total_chunks: int = Field(default=0, ge=0)
     processed_chunks: int = Field(default=0, ge=0)
 
+    @model_validator(mode="after")
+    def validate_page_range(self):
+        if (
+            self.start_page is not None
+            and self.end_page is not None
+            and self.end_page < self.start_page
+        ):
+            raise ValueError("end_page cannot be before start_page")
+
+        return self
+
 
 class ChapterCreate(ChapterBase):
-    pass
+    book_id: uuid.UUID
 
 
-class ChapterUpdate(BaseModel):
+class ChapterUpdate(SchemaBase):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     chapter_number: int | None = Field(default=None, ge=1)
     start_page: int | None = Field(default=None, ge=1)
@@ -69,36 +77,81 @@ class ChapterUpdate(BaseModel):
     total_chunks: int | None = Field(default=None, ge=0)
     processed_chunks: int | None = Field(default=None, ge=0)
 
+    @model_validator(mode="after")
+    def validate_chunk_progress(self):
+        if (
+            self.total_chunks is not None
+            and self.processed_chunks is not None
+            and self.processed_chunks > self.total_chunks
+        ):
+            raise ValueError("processed_chunks cannot exceed total_chunks")
+
+        return self
+
 
 class ChapterRead(ChapterBase):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
+    book_id: uuid.UUID
 
 
-class ChapterInsightBase(BaseModel):
-    chapter_id: uuid.UUID
+class KeyPoint(SchemaBase):
+    text: str
+    explanation: str
+    source_pages: list[int]
+
+
+class Concept(SchemaBase):
+    term: str
+    definition: str
+    example: str
+
+
+class ChapterInsightBase(SchemaBase):
     summary: str | None = None
-    key_points: list[dict[str, Any]] = Field(default_factory=list)
-    concepts: list[dict[str, Any]] = Field(default_factory=list)
-    takeaways: list[dict[str, Any]] = Field(default_factory=list)
+    key_points: list["KeyPoint"] = Field(default_factory=list)
+    concepts: list["Concept"] = Field(default_factory=list)
+    takeaways: list[str] = Field(default_factory=list)
     saved_explanations: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ChapterInsightCreate(ChapterInsightBase):
-    pass
+    chapter_id: uuid.UUID
 
 
-class ChapterInsightUpdate(BaseModel):
+class ChapterInsightUpdate(SchemaBase):
     summary: str | None = None
-    key_points: list[dict[str, Any]] | None = None
-    concepts: list[dict[str, Any]] | None = None
-    takeaways: list[dict[str, Any]] | None = None
+    key_points: list["KeyPoint"] | None = None
+    concepts: list["Concept"] | None = None
+    takeaways: list[str] | None = None
     saved_explanations: list[dict[str, Any]] | None = None
 
 
 class ChapterInsightRead(ChapterInsightBase):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
+    chapter_id: uuid.UUID
     updated_at: datetime
+
+
+class ConversationMessage(SchemaBase):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class ChapterQuestionRequest(SchemaBase):
+    question: str = Field(..., min_length=1, max_length=2000)
+    selected_passage: str | None = Field(default=None, max_length=10000)
+    conversation_history: list[ConversationMessage] = Field(default_factory=list, max_length=12)
+
+
+class ChapterQuestionResponse(SchemaBase):
+    answer: str
+
+
+class ReadingPositionUpdate(SchemaBase):
+    current_page: int = Field(..., ge=1)
+    current_chapter_id: uuid.UUID | None = None
+
+
+class ListeningPositionUpdate(SchemaBase):
+    listening_chapter_id: uuid.UUID | None = None
+    listening_position_seconds: float = Field(..., ge=0.0)

@@ -6,14 +6,31 @@ readme = "README.md"
 authors = [
     { name = "Emediong Jonah", email = "emediongjonah66@gmail.com" }
 ]
-requires-python = ">=3.15"
+requires-python = ">=3.14,<3.15"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
     "fastapi[standard]>=0.165.0",
+    "httpx>=0.29.0",
+    "huggingface-hub>=2.5.0",
+    "piper-tts>=1.8.0",
+    "pymupdf>=2.2",
+    "python-dotenv>=1.2.4",
+    "python-multipart>=0.0.34",
+    "sqlalchemy[asyncio]>=2.0",
 ]
 
-[project.scripts]
-backend = "backend:main"
+[tool.uv]
+package = false
 
-[build-system]
-requires = ["uv_build>=0.13.8,<0.14.0"]
-build-backend = "uv_build"
+[tool.ruff.lint]
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
