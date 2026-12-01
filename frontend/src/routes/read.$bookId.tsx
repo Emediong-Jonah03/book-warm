@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -27,18 +27,26 @@ import {
 } from "@/lib/books";
 import {
   askChapterQuestion,
+  answerAudio,
   pageAudioUrl,
   explainPassage,
   pdfUrl,
   preparePageAudio,
-  savePassageExplanation,
 } from "@/lib/api";
 
 export const Route = createFileRoute("/read/$bookId")({ component: Reader });
 
+type BookAudioSnapshot = {
+  src: string;
+  time: number;
+  pageNumber: number;
+  chunkIndex: number;
+  chunks: number[];
+};
+
 function Reader() {
   const { bookId } = Route.useParams();
-  const { getBook, source, getInsight, generateInsight, saveReadingPosition, saveListeningPosition } = useStore();
+  const { getBook, source, getInsight, generateInsight, saveReadingPosition, saveListeningPosition, saveExplanation: saveExplanationToStore } = useStore();
   const book = getBook(bookId);
   const [page, setPage] = useState(book?.currentPage ?? 1);
   const [insight, setInsight] = useState<ChapterInsight | null>(null);
@@ -46,16 +54,21 @@ function Reader() {
   const [error, setError] = useState("");
   const [selection, setSelection] = useState("");
   const [explanation, setExplanation] = useState("");
+  const [explanationSaved, setExplanationSaved] = useState(false);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
   const [asking, setAsking] = useState(false);
   const [listening, setListening] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [audioPreparing, setAudioPreparing] = useState(false);
   const [audioError, setAudioError] = useState("");
   const [audioTime, setAudioTime] = useState(book?.listen.position ?? 0);
   const [audioChunks, setAudioChunks] = useState<number[]>([]);
   const [audioChunkIndex, setAudioChunkIndex] = useState(0);
   const [audioPageNumber, setAudioPageNumber] = useState<number | null>(null);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [answerAudioLoading, setAnswerAudioLoading] = useState(false);
+  const [answerAudioError, setAnswerAudioError] = useState("");
   const [zoom, setZoom] = useState(1);
   const [Pdf, setPdf] = useState<{
     Document: React.ComponentType<any>;
@@ -64,7 +77,13 @@ function Reader() {
   const audio = useRef<HTMLAudioElement>(null);
   const lastAudioSave = useRef(-1);
   const audioChunksRef = useRef<number[]>([]);
-  const audioChunkIndexRef = useRef(0);\n  const audioPageRef = useRef<number | null>(null);\n  const audioRequestId = useRef(0);
+  const audioChunkIndexRef = useRef(0);
+  const audioPageRef = useRef<number | null>(null);
+  const audioRequestId = useRef(0);
+  const answerRequestId = useRef(0);
+  const audioSource = useRef<"book" | "answer" | null>(null);
+  const bookAudioSnapshot = useRef<BookAudioSnapshot | null>(null);
+  const answerAudioUrl = useRef<string | null>(null);
   const chapterIndex = book ? chapterForPage(book, page) : 0;
   const chapter = book?.chapters[chapterIndex];
   const demo = source === "demo" || !book?.backend;
@@ -110,16 +129,24 @@ function Reader() {
   useEffect(() => {
     const onSelect = () => {
       const text = window.getSelection()?.toString().trim() ?? "";
-      if (text.length > 0) setSelection(text.slice(0, 10000));
+      if (text.length > 0) {
+        setSelection(text.slice(0, 10000));
+        setExplanation("");
+        setExplanationSaved(false);
+      }
     };
     document.addEventListener("mouseup", onSelect);
     return () => document.removeEventListener("mouseup", onSelect);
   }, []);
 
   useEffect(() => {
-    if (!playing || audioPageNumber === null || audioPageNumber === page) return;
+    if (!playing || audioSource.current !== "book" || audioPageNumber === null || audioPageNumber === page) return;
     void startPageNarration(page);
   }, [page, playing, audioPageNumber]);
+  useEffect(() => () => {
+    audio.current?.pause();
+    if (answerAudioUrl.current) URL.revokeObjectURL(answerAudioUrl.current);
+  }, []);
 
   if (!book)
     return (
@@ -156,11 +183,13 @@ function Reader() {
     setError("");
     try {
       if (demo) {
+        setExplanationSaved(false);
         setExplanation(
           "Demo explanation: this passage connects the chapter’s central idea to its surrounding context. Connect the backend to generate a source-grounded explanation.",
         );
       } else {
         const result = await explainPassage(book, chapterIndex, selection);
+        setExplanationSaved(false);
         setExplanation(result.explanation);
       }
     } catch (e) {
@@ -171,19 +200,24 @@ function Reader() {
   };
   const saveExplanation = async () => {
     if (!selection || !explanation || !book) return;
-    if (!demo) {
-      try {
-        await savePassageExplanation(book, chapterIndex, selection, explanation);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not save explanation");
-        return;
-      }
+    try {
+      await saveExplanationToStore(book, chapterIndex, selection, explanation);
+      setExplanationSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save explanation");
     }
-    setExplanation("Saved to this chapter’s insights.");
   };
   const ask = async () => {
     const q = question.trim();
     if (!q || !book) return;
+    answerRequestId.current += 1;
+    setAnswerAudioLoading(false);
+    pauseBookForQuestion();
+    if (audioSource.current === "answer") {
+      audio.current?.pause();
+      audioSource.current = bookAudioSnapshot.current ? "book" : null;
+      setPlaying(false);
+    }
     setQuestion("");
     setMessages((m) => [...m, { role: "user", content: q }]);
     setAsking(true);
@@ -199,7 +233,100 @@ function Reader() {
       setAsking(false);
     }
   };
-  const playPageChunk = async (pageNumber: number, chunks: number[], index: number) => {
+  const pauseBookForQuestion = () => {
+    const element = audio.current;
+    if (!element || audioSource.current !== "book") return;
+    if (audioPageRef.current !== null && element.currentSrc) {
+      bookAudioSnapshot.current = {
+        src: element.currentSrc,
+        time: element.currentTime,
+        pageNumber: audioPageRef.current,
+        chunkIndex: audioChunkIndexRef.current,
+        chunks: [...audioChunksRef.current],
+      };
+    }
+    element.pause();
+    const locatorPage = audioPageRef.current;
+    if (locatorPage !== null && !demo) {
+      void saveListeningPosition(book.id, chapterForPage(book, locatorPage), element.currentTime, locatorPage, audioChunkIndexRef.current).catch(() => {});
+    }
+    setPlaying(false);
+  };
+  const playAnswer = async (text: string) => {
+    const element = audio.current;
+    if (!element || !book) return;
+    setAnswerAudioLoading(true);
+    const requestId = ++answerRequestId.current;
+    setAnswerAudioError("");
+    pauseBookForQuestion();
+    if (audioSource.current === "answer") {
+      element.pause();
+      setPlaying(false);
+    }
+    try {
+      const url = demo
+        ? null
+        : await answerAudio(book, chapterIndex, text);
+      if (requestId !== answerRequestId.current) {
+        if (url) URL.revokeObjectURL(url);
+        return;
+      }
+      if (!url) throw new Error("Connect the backend to listen to AI answers.");
+      if (answerAudioUrl.current) URL.revokeObjectURL(answerAudioUrl.current);
+      answerAudioUrl.current = url;
+      audioSource.current = "answer";
+      element.src = url;
+      element.load();
+      await element.play();
+      setPlaying(true);
+    } catch (e) {
+      if (requestId !== answerRequestId.current) return;
+      audioSource.current = bookAudioSnapshot.current ? "book" : null;
+      setAnswerAudioError(e instanceof Error ? e.message : "Answer audio could not start");
+      setPlaying(false);
+    } finally {
+      if (requestId === answerRequestId.current) setAnswerAudioLoading(false);
+    }
+  };
+  const continueListening = async () => {
+    const snapshot = bookAudioSnapshot.current;
+    const element = audio.current;
+    if (!snapshot || !element) return;
+    answerRequestId.current += 1;
+    setAnswerAudioLoading(false);
+    audioSource.current = "book";
+    audioChunksRef.current = snapshot.chunks;
+    audioChunkIndexRef.current = snapshot.chunkIndex;
+    audioPageRef.current = snapshot.pageNumber;
+    setAudioChunks(snapshot.chunks);
+    setAudioChunkIndex(snapshot.chunkIndex);
+    setAudioPageNumber(snapshot.pageNumber);
+    setPage(snapshot.pageNumber);
+    setAudioTime(snapshot.time);
+    lastAudioSave.current = snapshot.time;
+    if (element.src !== snapshot.src) {
+      element.src = snapshot.src;
+      element.load();
+    }
+    element.currentTime = snapshot.time;
+    try {
+      await element.play();
+      bookAudioSnapshot.current = null;
+      setPlaying(true);
+      setAnswerAudioError("");
+    } catch (e) {
+      setAnswerAudioError(e instanceof Error ? e.message : "Book narration could not resume");
+    }
+  };
+  const stopAnswerAudio = () => {
+    answerRequestId.current += 1;
+    setAnswerAudioLoading(false);
+    if (audioSource.current !== "answer") return;
+    audio.current?.pause();
+    audioSource.current = null;
+    setPlaying(false);
+  };
+  const playPageChunk = async (pageNumber: number, chunks: number[], index: number, offset = 0) => {
     const element = audio.current;
     const segment = chunks[index];
     if (!element || segment === undefined) {
@@ -209,40 +336,99 @@ function Reader() {
     audioChunksRef.current = chunks;
     audioChunkIndexRef.current = index;
     audioPageRef.current = pageNumber;
+    audioSource.current = "book";
     setAudioChunks(chunks);
     setAudioChunkIndex(index);
     setAudioPageNumber(pageNumber);
+    setAudioTime(offset);
+    lastAudioSave.current = offset;
     element.src = pageAudioUrl(book.id, pageNumber, segment);
+    element.playbackRate = playbackRate;
     element.load();
+    if (offset > 0) {
+      await new Promise<void>((resolve, reject) => {
+        const onReady = () => { cleanup(); resolve(); };
+        const onError = () => { cleanup(); reject(new Error("The saved narration segment could not be loaded.")); };
+        const cleanup = () => {
+          element.removeEventListener("loadedmetadata", onReady);
+          element.removeEventListener("error", onError);
+        };
+        element.addEventListener("loadedmetadata", onReady, { once: true });
+        element.addEventListener("error", onError, { once: true });
+        if (element.readyState >= 1) onReady();
+      });
+      element.currentTime = Number.isFinite(element.duration)
+        ? Math.min(offset, Math.max(0, element.duration - 0.1))
+        : offset;
+    }
     await element.play();
+    if (!demo) {
+      void saveListeningPosition(book.id, chapterForPage(book, pageNumber), offset, pageNumber, index).catch(() => {});
+    }
     setPlaying(true);
   };
 
-  const startPageNarration = async (pageNumber: number) => {
+  const startPageNarration = async (pageNumber: number, chunkIndex = 0, offset = 0) => {
     if (demo) {
       setAudioError("Connect the backend to prepare narration.");
       return;
     }
+    // Stop the current page immediately while the next page is prepared.
+    audio.current?.pause();
+    setPlaying(false);
     const requestId = ++audioRequestId.current;
+    setAudioPreparing(true);
+    setAudioError("");
     try {
       const result = await preparePageAudio(book.id, pageNumber);
       if (requestId !== audioRequestId.current) return;
       if (result.total_chunks === 0)
         throw new Error(`Page ${pageNumber} does not contain readable text for narration.`);
       const chunks = Array.from({ length: result.total_chunks }, (_, index) => index);
-      await playPageChunk(pageNumber, chunks, 0);
+      if (chunkIndex >= chunks.length) throw new Error("The saved narration segment no longer exists.");
+      await playPageChunk(pageNumber, chunks, chunkIndex, offset);
+      setAudioPreparing(false);
       setAudioError("");
     } catch (e) {
       if (requestId !== audioRequestId.current) return;
+      setAudioPreparing(false);
       setPlaying(false);
       setAudioError(e instanceof Error ? e.message : "Narration could not start");
     }
   };
 
   const startListening = async () => {
-    setListening(true);
     setAudioError("");
+    if (audioSource.current === "book" && audioPageRef.current === page && audio.current?.src) {
+      if (!playing) {
+        try {
+          await audio.current.play();
+          setPlaying(true);
+        } catch (e) {
+          setAudioError(e instanceof Error ? e.message : "Narration could not resume");
+        }
+      }
+      return;
+    }
     await startPageNarration(page);
+  };
+  const resumeSavedListening = async () => {
+    const savedPage = book.listen.pageNumber;
+    if (!savedPage || savedPage > book.totalPages) return;
+    if (savedPage !== page) setPage(savedPage);
+    await startPageNarration(savedPage, book.listen.segmentIndex ?? 0, book.listen.position);
+  };
+  const cancelNarrationPreparation = () => {
+    audioRequestId.current += 1;
+    audio.current?.pause();
+    setAudioPreparing(false);
+    setPlaying(false);
+  };
+
+  const moveChapter = (direction: -1 | 1) => {
+    const nextIndex = chapterIndex + direction;
+    const nextChapter = book.chapters[nextIndex];
+    if (nextChapter) setPage(nextChapter.start);
   };
 
   const advanceAudioChunk = async () => {
@@ -276,9 +462,21 @@ function Reader() {
     if (!audio.current) return;
     if (playing) {
       audio.current.pause();
+      const locatorPage = audioPageRef.current;
+      if (audioSource.current === "book" && locatorPage !== null && !demo) {
+        void saveListeningPosition(book.id, chapterForPage(book, locatorPage), audio.current.currentTime, locatorPage, audioChunkIndexRef.current).catch(() => {});
+      }
       setPlaying(false);
     } else {
       try {
+        if (bookAudioSnapshot.current && audioSource.current !== "book") {
+          await continueListening();
+          return;
+        }
+        if (audioSource.current !== "book" || audioPageRef.current !== page) {
+          await startPageNarration(page);
+          return;
+        }
         await audio.current.play();
         setPlaying(true);
       } catch (e) {
@@ -287,8 +485,10 @@ function Reader() {
     }
   };
 
+  const hasAudioForCurrentPage = audioSource.current === "book" && audioPageNumber === page;
+
   return (
-    <div className="mx-auto max-w-7xl px-5 py-6 lg:px-8">
+    <div className={`mx-auto max-w-7xl px-5 py-6 lg:px-8 ${audioSource.current === "book" && audioPageNumber !== null && !listening ? "pb-28" : ""}`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-border pb-4">
         <Button variant="ghost" size="sm" asChild>
           <Link to="/library">
@@ -298,11 +498,24 @@ function Reader() {
         </Button>
         <span className="text-muted-foreground">/</span>
         <span className="font-serif">{book.title}</span>
+        <select aria-label="Select chapter" value={chapterIndex} onChange={(event) => {const selected=book.chapters[Number(event.target.value)];if(selected)setPage(selected.start);}} className="max-w-48 truncate rounded border bg-background px-2 py-1 text-sm">
+          {book.chapters.map((item, index) => <option key={item.id ?? item.title} value={index}>{item.title}</option>)}
+        </select>
         <span className="flex-1" />
-        <Button variant="outline" size="sm" onClick={startListening}>
+        <Button
+          variant={audioSource.current === "book" && playing ? "secondary" : "outline"}
+          size="sm"
+          disabled={audioSource.current === "answer" || audioPreparing}
+          onClick={() => hasAudioForCurrentPage ? void togglePlay() : void startListening()}
+        >
           <Headphones className="mr-2 h-4 w-4" />
-          Listen
+          {hasAudioForCurrentPage ? (playing ? "Pause audio" : "Resume audio") : "Listen along"}
         </Button>
+        {book.listen.pageNumber !== undefined && (
+          <Button variant="ghost" size="sm" disabled={audioPreparing || audioSource.current === "answer"} onClick={() => void resumeSavedListening()}>
+            Resume saved audio · p. {book.listen.pageNumber}
+          </Button>
+        )}
       </div>
       <audio
         ref={audio}
@@ -310,24 +523,46 @@ function Reader() {
         onTimeUpdate={() => {
           const seconds = audio.current?.currentTime ?? 0;
           setAudioTime(seconds);
-          if (!demo && Math.floor(seconds / 10) !== Math.floor(lastAudioSave.current / 10)) {
+          if (audioSource.current === "book" && !demo && Math.floor(seconds) !== Math.floor(lastAudioSave.current)) {
             lastAudioSave.current = seconds;
-            void saveListeningPosition(book.id, chapterIndex, seconds).catch(() => {});
+            const locatorPage = audioPageRef.current;
+            if (locatorPage !== null) void saveListeningPosition(book.id, chapterForPage(book, locatorPage), seconds, locatorPage, audioChunkIndexRef.current).catch(() => {});
           }
         }}
-        onEnded={advanceAudioChunk}
+        onEnded={() => {
+          if (audioSource.current === "answer") {
+            audioSource.current = null;
+            setPlaying(false);
+          } else {
+            void advanceAudioChunk();
+          }
+        }}
         onError={() => {
           if (playing) {
             setPlaying(false);
-            setAudioError("This narration segment could not be loaded.");
+            if (audioSource.current === "answer") setAnswerAudioError("Answer audio could not be loaded.");
+            else setAudioError("This narration segment could not be loaded.");
           }
         }}
         className="hidden"
       />
+      {audioPreparing && (
+        <div role="status" className="my-3 flex items-center gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <span className="flex-1">Preparing narration for page {page}…</span>
+          <Button variant="ghost" size="sm" onClick={cancelNarrationPreparation}>Cancel</Button>
+        </div>
+      )}
+      {audioError && !listening && (
+        <div role="alert" className="my-3 flex items-center gap-3 rounded-lg border border-destructive/30 bg-card px-4 py-3 text-sm">
+          <span className="flex-1 text-destructive">{audioError}</span>
+          {audioPageNumber !== null && <Button variant="outline" size="sm" onClick={() => void startPageNarration(audioPageNumber, audioChunkIndexRef.current, audio.current?.currentTime ?? 0)}>Retry</Button>}
+        </div>
+      )}
       {listening ? (
         <section className="mx-auto max-w-xl py-16 text-center">
           <div className="mx-auto mb-6 grid h-36 w-36 place-items-center rounded-full bg-primary/10 text-primary">
-            <Volume2 className="h-12 w-12" />
+            <Volume2 className={`h-12 w-12 ${playing ? "animate-pulse motion-reduce:animate-none" : ""}`} />
           </div>
           <p className="text-sm text-muted-foreground">Listening mode · {chapter?.title}</p>
           <h1 className="mt-2 font-serif text-3xl">{book.title}</h1>
@@ -343,11 +578,14 @@ function Reader() {
                 setListening(false);
               }}
             >
-              Exit listening
+                Back to page
             </Button>
             <Button onClick={togglePlay}>{playing ? "Pause" : "Play"}</Button>
             <Button variant="outline" onClick={() => { if (audio.current) audio.current.currentTime = Math.max(0, audio.current.currentTime - 15); }}>-15 sec</Button>
             <Button variant="outline" onClick={() => { if (audio.current) audio.current.currentTime = Math.min(audio.current.duration || Infinity, audio.current.currentTime + 15); }}>+15 sec</Button>
+            <label className="flex items-center gap-2 text-xs">Speed<select aria-label="Playback speed" value={playbackRate} onChange={e => {const rate=Number(e.target.value);setPlaybackRate(rate);if(audio.current)audio.current.playbackRate=rate;}} className="rounded border bg-background px-2 py-1"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+            <Button variant="outline" disabled={chapterIndex <= 0} onClick={() => moveChapter(-1)}>Previous chapter</Button>
+            <Button variant="outline" disabled={chapterIndex >= book.chapters.length - 1} onClick={() => moveChapter(1)}>Next chapter</Button>
           </div>
           {audioError && (
             <p role="alert" className="mt-4 text-sm text-destructive">
@@ -368,9 +606,7 @@ function Reader() {
               >
                 <ChevronLeft className="h-4 w-4" />
               </Button>
-              <span className="text-sm">
-                Page {page} of {book.totalPages}
-              </span>
+              <label className="flex items-center gap-1 text-sm">Page <input aria-label="Jump to page" type="number" min={1} max={book.totalPages} value={page} onChange={(event) => {const next=Number(event.target.value);if(Number.isInteger(next)&&next>=1&&next<=book.totalPages)setPage(next);}} className="w-16 rounded border bg-background px-2 py-1"/> of {book.totalPages}</label>
               <Button
                 variant="outline"
                 size="icon"
@@ -448,12 +684,17 @@ function Reader() {
                     Explain selection
                   </Button>
                   {explanation && (
-                    <Button size="sm" variant="outline" onClick={saveExplanation}>
-                      Save explanation
+                    <Button size="sm" variant="outline" onClick={saveExplanation} disabled={explanationSaved}>
+                      {explanationSaved ? "Saved" : "Save explanation"}
                     </Button>
                   )}
                 </div>
-                {explanation && <p className="mt-3 text-sm">{explanation}</p>}
+                {explanation && (
+                  <>
+                    <p className="mt-3 text-sm">{explanation}</p>
+                    {explanationSaved && <p className="mt-1 text-xs text-muted-foreground">Saved to this chapter’s insights.</p>}
+                  </>
+                )}
               </div>
             )}
           </section>
@@ -518,18 +759,17 @@ function Reader() {
               </p>
               <div className="mt-3 max-h-64 space-y-3 overflow-auto">
                 {messages.map((m, i) => (
-                  <p
-                    key={i}
-                    className={`rounded p-3 text-sm ${m.role === "user" ? "bg-muted" : "bg-primary/5"}`}
-                  >
-                    {m.content}
-                  </p>
+                  <div key={i} className={`rounded p-3 text-sm ${m.role === "user" ? "bg-muted" : "bg-primary/5"}`}>
+                    <p>{m.content}</p>
+                    {m.role === "assistant" && <Button variant="ghost" size="sm" className="mt-2" disabled={answerAudioLoading} onClick={() => void playAnswer(m.content)}>{answerAudioLoading ? "Preparing audio…" : "Listen"}</Button>}
+                  </div>
                 ))}
               </div>
               <div className="mt-3 flex gap-2">
                 <Textarea
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
+                  onFocus={pauseBookForQuestion}
                   placeholder="Ask about this chapter…"
                   rows={2}
                 />
@@ -542,8 +782,23 @@ function Reader() {
                 </Button>
               </div>
               {asking && <p className="mt-2 text-xs text-muted-foreground">Thinking…</p>}
+              {answerAudioError && <p role="alert" className="mt-2 text-xs text-destructive">{answerAudioError}</p>}
+              {audioSource.current === "answer" && <Button variant="outline" size="sm" className="mt-2" onClick={stopAnswerAudio}>Stop answer audio</Button>}
+              {bookAudioSnapshot.current && audioSource.current !== "answer" && !answerAudioLoading && <Button className="mt-2" onClick={() => void continueListening()}>Continue listening</Button>}
             </div>
           </aside>
+        </div>
+      )}
+      {audioSource.current === "book" && audioPageNumber !== null && !listening && !answerAudioLoading && (
+        <div className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-3xl items-center gap-2 rounded-xl border bg-card/95 p-3 shadow-lg backdrop-blur">
+          <span className="min-w-0 flex-1 truncate text-sm">Playing · {book.title}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{formatTime(audioTime)}</span>
+          <input aria-label="Narration position" type="range" min="0" max={Math.max(audio.current?.duration || audioTime + 1, 1)} value={Math.min(audioTime, audio.current?.duration || audioTime + 1)} onChange={event => {const seconds=Number(event.target.value);if(audio.current)audio.current.currentTime=seconds;setAudioTime(seconds);}} className="w-24 accent-primary sm:w-40" />
+          <Button size="sm" variant="outline" onClick={() => {if(audio.current)audio.current.currentTime=Math.max(0,audio.current.currentTime-15);}}>−15</Button>
+          <Button size="sm" onClick={() => void togglePlay()}>{playing ? "Pause" : "Play"}</Button>
+          <Button size="sm" variant="outline" onClick={() => {if(audio.current)audio.current.currentTime=Math.min(audio.current.duration||Infinity,audio.current.currentTime+15);}}>+15</Button>
+          <select aria-label="Playback speed" value={playbackRate} onChange={event=>{const rate=Number(event.target.value);setPlaybackRate(rate);if(audio.current)audio.current.playbackRate=rate;}} className="rounded border bg-background px-2 py-1 text-xs"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+          <Button size="sm" variant="outline" onClick={() => setListening(true)}>Open Listening</Button>
         </div>
       )}
     </div>

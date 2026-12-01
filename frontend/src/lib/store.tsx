@@ -4,6 +4,7 @@ import {
   generateChapterInsights,
   getChapterInsights,
   listBooks,
+  savePassageExplanation as savePassageToApi,
   saveListeningPosition as saveListeningToApi,
   saveReadingPosition as saveReadingToApi,
 } from "./api";
@@ -25,7 +26,8 @@ type Ctx = State & {
   getInsight: (book: Book, chapter: number) => Promise<ChapterInsight | null>;
   generateInsight: (book: Book, chapter: number) => Promise<ChapterInsight>;
   saveReadingPosition: (bookId: string, page: number) => Promise<void>;
-  saveListeningPosition: (bookId: string, chapter: number, seconds: number) => Promise<void>;
+  saveListeningPosition: (bookId: string, chapter: number, seconds: number, pageNumber?: number, segmentIndex?: number) => Promise<void>;
+  saveExplanation: (book: Book, chapter: number, selectedText: string, explanation: string) => Promise<void>;
   refreshBackendInsights: () => Promise<void>;
   toggleSaved: (key: string) => void;
   resetDemo: () => void;
@@ -100,11 +102,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setState((s) => ({ ...s, books: s.books.map((item) => item.id === bookId ? { ...item, currentPage: page } : item) }));
       if (source === "backend" && book.backend) await saveReadingToApi(book, page);
     },
-    saveListeningPosition: async (bookId, chapter, seconds) => {
+    saveListeningPosition: async (bookId, chapter, seconds, pageNumber, segmentIndex) => {
       const book = state.books.find((item) => item.id === bookId);
       if (!book) return;
-      setState((s) => ({ ...s, books: s.books.map((item) => item.id === bookId ? { ...item, listen: { ...item.listen, chapter, position: seconds } } : item) }));
-      if (source === "backend" && book.backend) await saveListeningToApi(book, chapter, seconds);
+      const { pageNumber: _previousPage, segmentIndex: _previousSegment, ...previousListen } = book.listen;
+      const position = {
+        ...previousListen,
+        chapter,
+        position: seconds,
+        ...(pageNumber !== undefined && segmentIndex !== undefined ? { pageNumber, segmentIndex } : {}),
+      };
+      setState((s) => ({ ...s, books: s.books.map((item) => item.id === bookId ? { ...item, listen: position } : item) }));
+      if (source === "backend" && book.backend) await saveListeningToApi(book, chapter, seconds, pageNumber, segmentIndex);
+    },
+    saveExplanation: async (book, chapter, selectedText, explanation) => {
+      const key = insightKey(book.id, chapter);
+      const existing = state.insights[key];
+      const explanations = source === "backend" && book.backend
+        ? await savePassageToApi(book, chapter, selectedText, explanation)
+        : [...(existing?.content.explanations ?? []), { q: selectedText, a: explanation }];
+      setState((s) => {
+        const previous = s.insights[key];
+        const content = previous?.content ?? {
+          summary: "",
+          keyPoints: [],
+          concepts: [],
+          takeaways: [],
+          explanations: [],
+        };
+        return {
+          ...s,
+          insights: {
+            ...s.insights,
+            [key]: {
+              key,
+              bookId: book.id,
+              chapter,
+              generatedAt: previous?.generatedAt ?? Date.now(),
+              saved: true,
+              content: { ...content, explanations },
+            },
+          },
+        };
+      });
     },
     refreshBackendInsights: async () => {
       if (source !== "backend") return;

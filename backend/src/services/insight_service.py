@@ -1,7 +1,6 @@
 import uuid
 import asyncio
 import json
-import logging
 import re
 from typing import Any
 
@@ -12,10 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.data_tables import Chapter, ChapterInsight
 from schema.schema import ChapterInsightUpdate, Concept, KeyPoint
-from services.ai_service import complete_chat, get_inference_client
-
-logger = logging.getLogger(__name__)
-
+from services.ai_service import complete_chat, get_inference_client, log_inference_error
 
 class InsightChunk(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -141,7 +137,7 @@ async def generate_chapter_insights(
         if chapter is not None:
             chapter.processing_status = "failed"
             await db.commit()
-        logger.warning("Chapter insight generation failed (%s)", type(exc).__name__)
+        log_inference_error("chapter_insights", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Could not generate chapter insights. You can retry the request.",
@@ -193,7 +189,7 @@ async def explain_selected_passage(
             max_tokens=900,
         )
     except Exception as exc:
-        logger.warning("Passage explanation failed (%s)", type(exc).__name__)
+        log_inference_error("passage_explanation", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Could not generate an explanation. You can retry the request.",

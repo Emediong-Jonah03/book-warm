@@ -1,5 +1,4 @@
 import asyncio
-import logging
 import re
 import uuid
 
@@ -8,10 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.data_tables import Chapter
 from schema.schema import ChapterQuestionRequest
-from services.ai_service import complete_chat, get_inference_client
-
-logger = logging.getLogger(__name__)
-
+from services.ai_service import complete_chat, get_inference_client, log_inference_error
 
 def _relevant_context(chapter_text: str, question: str, selected_passage: str | None) -> str:
     if selected_passage:
@@ -93,7 +89,7 @@ async def answer_chapter_question(
     try:
         return await asyncio.to_thread(complete_chat, client, messages, max_tokens=1200)
     except Exception as exc:
-        logger.warning("Chapter question failed (%s)", type(exc).__name__)
+        log_inference_error("chapter_question", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Could not answer this question. You can retry the request.",

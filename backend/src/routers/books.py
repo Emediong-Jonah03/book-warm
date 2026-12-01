@@ -204,6 +204,8 @@ async def save_listening_position(
             book_id=book_id,
             listening_chapter_id=position.listening_chapter_id,
             listening_position_seconds=position.listening_position_seconds,
+            listening_page_number=position.listening_page_number,
+            listening_chunk_index=position.listening_chunk_index,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc

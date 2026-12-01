@@ -38,7 +38,7 @@ def _load_piper_voice():
 
 def audio_cache_variant() -> str:
     """Return synthesis settings that must participate in audio cache keys."""
-    return f"kokoro:{KOKORO_VOICE}:{KOKORO_SPEED}:piper-fallback:ljspeech"
+    return f"kokoro:{KOKORO_BASE_URL}:{KOKORO_VOICE}:{KOKORO_SPEED}:piper-fallback:ljspeech"
 
 
 def _synthesize_with_kokoro(text: str, target: Path) -> Path:

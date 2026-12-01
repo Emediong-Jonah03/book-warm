@@ -20,8 +20,9 @@ OpenAI-compatible `POST /v1/audio/speech` endpoint and requests WAV output.
 Kokoro is the primary narrator. If it is unreachable or returns an error, the
 backend falls back to the local LJSpeech Piper model. The Piper model and its
 matching JSON config belong in `models/piper/`; keep them installed for
-offline fallback. Audio cache keys include the selected voice/speed settings
-so changing narration settings does not reuse audio generated with old settings. PDF copies and generated audio are stored in `storage/` and are
+offline fallback. Audio cache keys include the Kokoro endpoint, voice and speed.
+Listening progress stores the page, segment and within-segment offset for exact
+resume. PDF copies and generated audio are stored in `storage/` and are
 ignored by Git. Text-based PDFs are supported; scanned PDFs without an embedded
 text layer need OCR, which is not included in v1.
 
@@ -36,12 +37,12 @@ text layer need OCR, which is not included in v1.
   `PUT /api/books/{book_id}/listening-position` update independent progress.
 - `DELETE /api/books/{book_id}` removes the managed PDF and its book audio cache.
 - Chapter insight, passage explanation, and chapter question endpoints call
-  Hugging Face only after an explicit request. Set `HF_TOKEN` and choose
-  `HF_MODEL_ID` after benchmarking `Qwen/Qwen3-30B-A3B-Instruct-2507` and
-  `Qwen/Qwen3-4B-Thinking-2507` on the same real chapter. No model is selected
-  automatically, and no AI request is made during import or chapter opening.
+  Google AI Studio (Gemini API) only after an explicit request. Set
+  `GEMINI_API_KEY` in `backend/.env`; `GEMINI_MODEL` defaults to
+  `gemini-3.8-flash`. Keep the key server-side. No AI request is made during
+  import or chapter opening.
 - Chapter and PDF-page audio endpoints use the shared TTS provider service.
-Kokoro-FastAPI is primary; Piper is the local fallback.
+  Kokoro-FastAPI is primary; Piper is the local fallback.
 
 ## Checks
 

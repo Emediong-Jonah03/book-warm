@@ -17,6 +17,8 @@ type ApiBook = {
   current_chapter_id: string | null;
   listening_chapter_id: string | null;
   listening_position_seconds: number;
+  listening_page_number: number | null;
+  listening_chunk_index: number | null;
   created_at: string;
 };
 
@@ -108,6 +110,8 @@ function mapBook(apiBook: ApiBook, apiChapters: ApiChapter[]): Book {
       chapter: Math.max(0, listeningIndex),
       ...(apiBook.listening_chapter_id ? { chapterId: apiBook.listening_chapter_id } : {}),
       position: apiBook.listening_position_seconds,
+      ...(apiBook.listening_page_number !== null ? { pageNumber: apiBook.listening_page_number } : {}),
+      ...(apiBook.listening_chunk_index !== null ? { segmentIndex: apiBook.listening_chunk_index } : {}),
     },
     backend: true,
   };
@@ -139,12 +143,17 @@ export async function saveReadingPosition(book: Book, page: number) {
   });
 }
 
-export async function saveListeningPosition(book: Book, chapterIndex: number, seconds: number) {
+export async function saveListeningPosition(book: Book, chapterIndex: number, seconds: number, pageNumber?: number, segmentIndex?: number) {
   const chapterId = book.chapters[chapterIndex]?.id ?? null;
   await request(`/api/books/${book.id}/listening-position`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ listening_chapter_id: chapterId, listening_position_seconds: seconds }),
+    body: JSON.stringify({
+      listening_chapter_id: chapterId,
+      listening_position_seconds: seconds,
+      listening_page_number: pageNumber ?? null,
+      listening_chunk_index: segmentIndex ?? null,
+    }),
   });
 }
 

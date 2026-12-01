@@ -19,6 +19,8 @@ class BookBase(SchemaBase):
     current_chapter_id: uuid.UUID | None = None
     listening_chapter_id: uuid.UUID | None = None
     listening_position_seconds: float = Field(default=0.0, ge=0.0)
+    listening_page_number: int | None = Field(default=None, ge=1)
+    listening_chunk_index: int | None = Field(default=None, ge=0)
 
 
 class BookCreate(SchemaBase):
@@ -35,6 +37,8 @@ class BookUpdate(SchemaBase):
     current_chapter_id: uuid.UUID | None = None
     listening_chapter_id: uuid.UUID | None = None
     listening_position_seconds: float | None = Field(default=None, ge=0.0)
+    listening_page_number: int | None = Field(default=None, ge=1)
+    listening_chunk_index: int | None = Field(default=None, ge=0)
 
 
 class BookRead(BookBase):
@@ -155,3 +159,11 @@ class ReadingPositionUpdate(SchemaBase):
 class ListeningPositionUpdate(SchemaBase):
     listening_chapter_id: uuid.UUID | None = None
     listening_position_seconds: float = Field(..., ge=0.0)
+    listening_page_number: int | None = Field(default=None, ge=1)
+    listening_chunk_index: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def validate_page_chunk_pair(self):
+        if (self.listening_page_number is None) != (self.listening_chunk_index is None):
+            raise ValueError("listening_page_number and listening_chunk_index must be set together")
+        return self
