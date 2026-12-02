@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as BooksBookIdRouteImport } from './routes/books.$bookId'
 import { Route as ReadBookIdRouteImport } from './routes/read.$bookId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -35,6 +36,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BooksBookIdRoute = BooksBookIdRouteImport.update({
+  id: '/books/$bookId',
+  path: '/books/$bookId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReadBookIdRoute = ReadBookIdRouteImport.update({
   id: '/read/$bookId',
   path: '/read/$bookId',
@@ -46,6 +52,7 @@ export interface FileRoutesByFullPath {
   '/insights': typeof InsightsRoute
   '/library': typeof LibraryRoute
   '/settings': typeof SettingsRoute
+  '/books/$bookId': typeof BooksBookIdRoute
   '/read/$bookId': typeof ReadBookIdRoute
 }
 export interface FileRoutesByTo {
@@ -53,6 +60,7 @@ export interface FileRoutesByTo {
   '/insights': typeof InsightsRoute
   '/library': typeof LibraryRoute
   '/settings': typeof SettingsRoute
+  '/books/$bookId': typeof BooksBookIdRoute
   '/read/$bookId': typeof ReadBookIdRoute
 }
 export interface FileRoutesById {
@@ -61,15 +69,34 @@ export interface FileRoutesById {
   '/insights': typeof InsightsRoute
   '/library': typeof LibraryRoute
   '/settings': typeof SettingsRoute
+  '/books/$bookId': typeof BooksBookIdRoute
   '/read/$bookId': typeof ReadBookIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/insights' | '/library' | '/settings' | '/read/$bookId'
+  fullPaths:
+    | '/'
+    | '/insights'
+    | '/library'
+    | '/settings'
+    | '/books/$bookId'
+    | '/read/$bookId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/insights' | '/library' | '/settings' | '/read/$bookId'
+  to:
+    | '/'
+    | '/insights'
+    | '/library'
+    | '/settings'
+    | '/books/$bookId'
+    | '/read/$bookId'
   id:
-    '__root__' | '/' | '/insights' | '/library' | '/settings' | '/read/$bookId'
+    | '__root__'
+    | '/'
+    | '/insights'
+    | '/library'
+    | '/settings'
+    | '/books/$bookId'
+    | '/read/$bookId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -77,6 +104,7 @@ export interface RootRouteChildren {
   InsightsRoute: typeof InsightsRoute
   LibraryRoute: typeof LibraryRoute
   SettingsRoute: typeof SettingsRoute
+  BooksBookIdRoute: typeof BooksBookIdRoute
   ReadBookIdRoute: typeof ReadBookIdRoute
 }
 
@@ -110,6 +138,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/books/$bookId': {
+      id: '/books/$bookId'
+      path: '/books/$bookId'
+      fullPath: '/books/$bookId'
+      preLoaderRoute: typeof BooksBookIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/read/$bookId': {
       id: '/read/$bookId'
       path: '/read/$bookId'
@@ -125,6 +160,7 @@ const rootRouteChildren: RootRouteChildren = {
   InsightsRoute: InsightsRoute,
   LibraryRoute: LibraryRoute,
   SettingsRoute: SettingsRoute,
+  BooksBookIdRoute: BooksBookIdRoute,
   ReadBookIdRoute: ReadBookIdRoute,
 }
 export const routeTree = rootRouteImport

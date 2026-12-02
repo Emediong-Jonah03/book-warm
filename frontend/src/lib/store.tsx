@@ -3,6 +3,7 @@ import { SAMPLE_BOOKS, mockInsight, type Book, type ChapterInsight } from "./boo
 import {
   generateChapterInsights,
   getChapterInsights,
+  deleteBook as deleteBookFromApi,
   listBooks,
   savePassageExplanation as savePassageToApi,
   saveListeningPosition as saveListeningToApi,
@@ -21,7 +22,7 @@ type Ctx = State & {
   getBook: (id: string) => Book | undefined;
   updateBook: (id: string, patch: Partial<Book>) => void;
   addBook: (b: Book) => void;
-  removeBook: (id: string) => void;
+  removeBook: (id: string) => Promise<void>;
   setTheme: (t: Theme) => void;
   getInsight: (book: Book, chapter: number) => Promise<ChapterInsight | null>;
   generateInsight: (book: Book, chapter: number) => Promise<ChapterInsight>;
@@ -77,7 +78,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     getBook: (id) => state.books.find((b) => b.id === id),
     updateBook,
     addBook: (b) => setState((s) => ({ ...s, books: [b, ...s.books] })),
-    removeBook: (id) => setState((s) => ({ ...s, books: s.books.filter((b) => b.id !== id) })),
+    removeBook: async (id) => {
+      const book = state.books.find((item) => item.id === id);
+      if (source === "backend" && book?.backend) await deleteBookFromApi(id);
+      setState((s) => ({ ...s, books: s.books.filter((b) => b.id !== id) }));
+    },
     setTheme: (theme) => setState((s) => ({ ...s, theme })),
     getInsight: async (book, chapter) => {
       const key = insightKey(book.id, chapter);
@@ -110,7 +115,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...previousListen,
         chapter,
         position: seconds,
-        ...(pageNumber !== undefined && segmentIndex !== undefined ? { pageNumber, segmentIndex } : {}),
+        ...(pageNumber !== undefined ? { pageNumber } : {}),
+        ...(segmentIndex !== undefined ? { segmentIndex } : {}),
       };
       setState((s) => ({ ...s, books: s.books.map((item) => item.id === bookId ? { ...item, listen: position } : item) }));
       if (source === "backend" && book.backend) await saveListeningToApi(book, chapter, seconds, pageNumber, segmentIndex);

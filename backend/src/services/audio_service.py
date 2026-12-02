@@ -12,6 +12,8 @@ from models.data_tables import Book, Chapter
 from services.book_service import get_chapter_by_id, get_book_by_id
 from services.audio_providers import audio_cache_variant, synthesize_audio
 
+_audio_locks: dict[Path, asyncio.Lock] = {}
+
 
 def _split_text(text: str, max_chars: int = 700) -> list[str]:
     normalized = re.sub(r"\s+", " ", text).strip()
@@ -52,6 +54,27 @@ def _synthesize(text: str, target: Path) -> Path:
     return synthesize_audio(text, target)
 
 
+async def _ensure_audio(text: str, target: Path) -> Path:
+    lock = _audio_locks.setdefault(target, asyncio.Lock())
+    async with lock:
+        cached = _cached_audio_path(target)
+        if cached is not None:
+            return cached
+        await asyncio.to_thread(_synthesize, text, target)
+        return _cached_audio_path(target) or target
+
+
+async def _prepare_remaining_audio(chunks: list[str], paths: list[Path]) -> None:
+    """Generate later segments while the first segment is already playing."""
+    for text, path in zip(chunks[1:], paths[1:]):
+        if _cached_audio_path(path) is None:
+            try:
+                await _ensure_audio(text, path)
+            except Exception:
+                # The audio endpoint can retry a failed segment when it is requested.
+                return
+
+
 def _chapter_audio_paths(chapter: Chapter) -> tuple[str, list[Path]]:
     chunks = _split_text(chapter.extracted_text or "")
     fingerprint = hashlib.sha256(
@@ -69,9 +92,11 @@ async def prepare_chapter_audio(db: AsyncSession, *, chapter_id):
     _, paths = _chapter_audio_paths(chapter)
     try:
         if chunks and _cached_audio_path(paths[0]) is None:
-            await asyncio.to_thread(_synthesize, chunks[0], paths[0])
+            await _ensure_audio(chunks[0], paths[0])
     except FileNotFoundError as exc:
         raise RuntimeError("Piper voice model is not installed") from exc
+    if len(chunks) > 1 and any(_cached_audio_path(path) is None for path in paths[1:]):
+        asyncio.create_task(_prepare_remaining_audio(chunks, paths))
     available_chunks = [
         index for index, path in enumerate(paths)
         if _cached_audio_path(path) is not None
@@ -104,8 +129,7 @@ async def get_audio_chunk_path(
     path = _cached_audio_path(paths[chunk_index])
     if path is None:
         try:
-            await asyncio.to_thread(_synthesize, chunks[chunk_index], paths[chunk_index])
-            path = _cached_audio_path(paths[chunk_index]) or paths[chunk_index]
+            path = await _ensure_audio(chunks[chunk_index], paths[chunk_index])
         except FileNotFoundError as exc:
             raise RuntimeError("Piper voice model is not installed") from exc
     return path
@@ -183,9 +207,11 @@ async def prepare_page_audio(
     chunks, paths = _page_audio_paths(str(book_id), page_number, text)
     try:
         if chunks and _cached_audio_path(paths[0]) is None:
-            await asyncio.to_thread(_synthesize, chunks[0], paths[0])
+            await _ensure_audio(chunks[0], paths[0])
     except FileNotFoundError as exc:
         raise RuntimeError("Piper voice model is not installed") from exc
+    if len(chunks) > 1 and any(_cached_audio_path(path) is None for path in paths[1:]):
+        asyncio.create_task(_prepare_remaining_audio(chunks, paths))
     available_chunks = [
         index for index, path in enumerate(paths)
         if _cached_audio_path(path) is not None
@@ -219,8 +245,7 @@ async def get_page_audio_chunk_path(
     path = _cached_audio_path(paths[chunk_index])
     if path is None:
         try:
-            await asyncio.to_thread(_synthesize, chunks[chunk_index], paths[chunk_index])
-            path = _cached_audio_path(paths[chunk_index]) or paths[chunk_index]
+            path = await _ensure_audio(chunks[chunk_index], paths[chunk_index])
         except FileNotFoundError as exc:
             raise RuntimeError("Piper voice model is not installed") from exc
     return path

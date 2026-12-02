@@ -42,6 +42,10 @@ type ApiInsights = {
 
 export type QuestionMessage = { role: "user" | "assistant"; content: string };
 
+export async function getBackendHealth(): Promise<{ status: string; database_configured: boolean }> {
+  return request<{ status: string; database_configured: boolean }>("/health");
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -87,6 +91,18 @@ async function getApiChapters(bookId: string): Promise<ApiChapter[]> {
   return request<ApiChapter[]>(`/api/books/${bookId}/chapters`);
 }
 
+export async function getChapterDetails(chapterId: string): Promise<ApiChapter> {
+  return request<ApiChapter>(`/api/chapters/${chapterId}`);
+}
+
+export async function updateChapterDetails(chapterId: string, patch: { title: string }): Promise<ApiChapter> {
+  return request<ApiChapter>(`/api/chapters/${chapterId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
 function mapBook(apiBook: ApiBook, apiChapters: ApiChapter[]): Book {
   const chapters: Chapter[] = apiChapters.map((chapter) => ({
     id: chapter.id,
@@ -120,6 +136,15 @@ function mapBook(apiBook: ApiBook, apiChapters: ApiChapter[]): Book {
 export async function listBooks(): Promise<Book[]> {
   const books = await request<ApiBook[]>("/api/books/");
   return Promise.all(books.map(async (book) => mapBook(book, await getApiChapters(book.id))));
+}
+
+export async function getBookDetails(bookId: string): Promise<Book> {
+  const book = await request<ApiBook>(`/api/books/${bookId}`);
+  return mapBook(book, await getApiChapters(bookId));
+}
+
+export async function deleteBook(bookId: string): Promise<void> {
+  await request<void>(`/api/books/${bookId}`, { method: "DELETE" });
 }
 
 export async function importPdf(file: File): Promise<Book> {
