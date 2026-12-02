@@ -22,7 +22,9 @@ export const Route = createFileRoute("/settings")({
 
 function SettingsPage() {
   const { theme, setTheme, resetDemo, clearLibrary } = useStore();
-  const [health, setHealth] = useState<{ status: string; database_configured: boolean } | null>(null);
+  const [health, setHealth] = useState<{ status: string; database_configured: boolean } | null>(
+    null,
+  );
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthError, setHealthError] = useState("");
   const checkHealth = useCallback(async () => {
@@ -37,12 +39,14 @@ function SettingsPage() {
       setCheckingHealth(false);
     }
   }, []);
-  useEffect(() => { void checkHealth(); }, [checkHealth]);
+  useEffect(() => {
+    void checkHealth();
+  }, [checkHealth]);
 
   return (
     <div className="mx-auto max-w-2xl px-8 py-12">
       <h1 className="text-3xl">Settings</h1>
-      <div className="mt-8 flex items-center justify-between rounded-lg bg-card p-5">
+      <div className="mt-8 flex items-center justify-between gap-4 border-y border-border py-5">
         <div>
           <p className="font-medium">Dark theme</p>
           <p className="text-sm text-muted-foreground">Soft charcoal for evening reading.</p>
@@ -57,22 +61,34 @@ function SettingsPage() {
         <div>
           <p className="font-medium">Backend status</p>
           {checkingHealth ? (
-            <p role="status" className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Checking connection…</p>
+            <p role="status" className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Checking connection…
+            </p>
           ) : health ? (
             <p className="mt-1 text-sm text-muted-foreground">
-              API connected · Database {health.database_configured ? "configured" : "not configured"}
+              API connected · Database{" "}
+              {health.database_configured ? "configured" : "not configured"}
             </p>
           ) : (
-            <p role="status" className="mt-1 text-sm text-destructive">{healthError || "Backend unavailable"}</p>
+            <p role="status" className="mt-1 text-sm text-destructive">
+              {healthError || "Backend unavailable"}
+            </p>
           )}
         </div>
-        <Button variant="outline" size="sm" onClick={() => void checkHealth()} disabled={checkingHealth}>
-          <RefreshCw className="mr-2 h-4 w-4" />Refresh status
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void checkHealth()}
+          disabled={checkingHealth}
+        >
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh status
         </Button>
       </div>
       <div className="mt-4 flex items-center justify-between gap-4 rounded-lg bg-card p-5">
         <div>
-          <p className="font-medium">Demo data</p>
+          <p className="font-medium">Local data</p>
           <p className="text-sm text-muted-foreground">
             Restore the sample books or empty the shelf.
           </p>

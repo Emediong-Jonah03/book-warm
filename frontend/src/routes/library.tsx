@@ -23,11 +23,18 @@ export const Route = createFileRoute("/library")({
 function Library() {
   const { books } = useStore();
   const [q, setQ] = useState("");
-  const list = books.filter((b) =>
-    `${b.title} ${b.author ?? ""}`.toLowerCase().includes(q.toLowerCase()),
-  );
+  const [sort, setSort] = useState<"recent" | "title" | "progress">("recent");
+  const list = books
+    .filter((b) => `${b.title} ${b.author ?? ""}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) =>
+      sort === "title"
+        ? a.title.localeCompare(b.title)
+        : sort === "progress"
+          ? b.currentPage / b.totalPages - a.currentPage / a.totalPages
+          : b.lastOpened - a.lastOpened,
+    );
   return (
-    <div className="mx-auto max-w-6xl px-8 py-12">
+    <div className="mx-auto max-w-6xl px-6 py-12 sm:px-8">
       <div className="flex flex-wrap items-center gap-4">
         <h1 className="mr-auto text-3xl">My Library</h1>
         <div className="relative">
@@ -36,9 +43,20 @@ function Library() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search books"
-            className="w-60 pl-9"
+            aria-label="Search books"
+            className="w-full pl-9 sm:w-60"
           />
         </div>
+        <select
+          aria-label="Sort books"
+          value={sort}
+          onChange={(e) => setSort(e.target.value as typeof sort)}
+          className="h-9 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground"
+        >
+          <option value="recent">Recently opened</option>
+          <option value="title">Title</option>
+          <option value="progress">Progress</option>
+        </select>
         <AddBookDialog />
       </div>
       {books.length === 0 ? (
