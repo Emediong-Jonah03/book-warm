@@ -12,9 +12,10 @@ import { SAMPLE_BOOKS, mockInsight, type Book, type ChapterInsight } from "./boo
 import {
   generateChapterInsights,
   getChapterInsights,
+  deleteBook as deleteBookFromApi,
   listBooks,
+  savePassageExplanation as savePassageToApi,
   saveListeningPosition as saveListeningToApi,
-  savePassageExplanation,
   saveReadingPosition as saveReadingToApi,
 } from "./api";
 
@@ -36,20 +37,26 @@ type Ctx = State & {
   getBook: (id: string) => Book | undefined;
   updateBook: (id: string, patch: Partial<Book>) => void;
   addBook: (b: Book) => void;
-  removeBook: (id: string) => void;
+  removeBook: (id: string) => Promise<void>;
   setTheme: (t: Theme) => void;
   getInsight: (book: Book, chapter: number) => Promise<ChapterInsight | null>;
   generateInsight: (book: Book, chapter: number) => Promise<ChapterInsight>;
   saveReadingPosition: (bookId: string, page: number) => Promise<void>;
-  saveListeningPosition: (bookId: string, chapter: number, seconds: number) => Promise<void>;
-  refreshBackendInsights: () => Promise<void>;
-  toggleSaved: (key: string) => void;
+  saveListeningPosition: (
+    bookId: string,
+    chapter: number,
+    seconds: number,
+    pageNumber?: number,
+    segmentIndex?: number,
+  ) => Promise<void>;
   saveExplanation: (
     book: Book,
     chapter: number,
-    passage: string,
+    selectedText: string,
     explanation: string,
   ) => Promise<void>;
+  refreshBackendInsights: () => Promise<void>;
+  toggleSaved: (key: string) => void;
   setNarrationRate: (rate: number) => void;
   resetDemo: () => void;
   clearLibrary: () => void;
@@ -113,7 +120,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       getBook: (id) => state.books.find((b) => b.id === id),
       updateBook,
       addBook: (b) => setState((s) => ({ ...s, books: [b, ...s.books] })),
-      removeBook: (id) => setState((s) => ({ ...s, books: s.books.filter((b) => b.id !== id) })),
+      removeBook: async (id) => {
+        const book = state.books.find((item) => item.id === id);
+        if (source === "backend" && book?.backend) await deleteBookFromApi(id);
+        setState((s) => ({ ...s, books: s.books.filter((b) => b.id !== id) }));
+      },
       setTheme: (theme) => setState((s) => ({ ...s, theme })),
       getInsight: async (book, chapter) => {
         const key = insightKey(book.id, chapter);
@@ -151,18 +162,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
         if (source === "backend" && book.backend) await saveReadingToApi(book, page);
       },
-      saveListeningPosition: async (bookId, chapter, seconds) => {
+      saveListeningPosition: async (bookId, chapter, seconds, pageNumber, segmentIndex) => {
         const book = state.books.find((item) => item.id === bookId);
         if (!book) return;
+        const {
+          pageNumber: _previousPage,
+          segmentIndex: _previousSegment,
+          ...previousListen
+        } = book.listen;
+        const position = {
+          ...previousListen,
+          chapter,
+          position: seconds,
+          ...(pageNumber !== undefined ? { pageNumber } : {}),
+          ...(segmentIndex !== undefined ? { segmentIndex } : {}),
+        };
         setState((s) => ({
           ...s,
-          books: s.books.map((item) =>
-            item.id === bookId
-              ? { ...item, listen: { ...item.listen, chapter, position: seconds } }
-              : item,
-          ),
+          books: s.books.map((item) => (item.id === bookId ? { ...item, listen: position } : item)),
         }));
-        if (source === "backend" && book.backend) await saveListeningToApi(book, chapter, seconds);
+        if (source === "backend" && book.backend)
+          await saveListeningToApi(book, chapter, seconds, pageNumber, segmentIndex);
+      },
+      saveExplanation: async (book, chapter, selectedText, explanation) => {
+        const key = insightKey(book.id, chapter);
+        const existing = state.insights[key];
+        const explanations =
+          source === "backend" && book.backend
+            ? await savePassageToApi(book, chapter, selectedText, explanation)
+            : [...(existing?.content.explanations ?? []), { q: selectedText, a: explanation }];
+        setState((s) => {
+          const previous = s.insights[key];
+          const content = previous?.content ?? {
+            summary: "",
+            keyPoints: [],
+            concepts: [],
+            takeaways: [],
+            explanations: [],
+          };
+          return {
+            ...s,
+            insights: {
+              ...s.insights,
+              [key]: {
+                key,
+                bookId: book.id,
+                chapter,
+                generatedAt: previous?.generatedAt ?? Date.now(),
+                saved: true,
+                content: { ...content, explanations },
+              },
+            },
+          };
+        });
       },
       refreshBackendInsights: async () => {
         if (source !== "backend") return;
@@ -180,35 +232,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const i = s.insights[key];
           return i ? { ...s, insights: { ...s.insights, [key]: { ...i, saved: !i.saved } } } : s;
         }),
-      saveExplanation: async (book, chapter, passage, explanation) => {
-        if (source === "backend" && book.backend)
-          await savePassageExplanation(book, chapter, passage, explanation);
-        const key = insightKey(book.id, chapter);
-        setState((s) => {
-          const cur: ChapterInsight = s.insights[key] ?? {
-            key,
-            bookId: book.id,
-            chapter,
-            generatedAt: Date.now(),
-            saved: true,
-            content: { summary: "", keyPoints: [], concepts: [], takeaways: [], explanations: [] },
-          };
-          const explanations = [
-            ...cur.content.explanations.filter((e) => e.q !== passage),
-            { q: passage, a: explanation },
-          ];
-          return {
-            ...s,
-            insights: {
-              ...s.insights,
-              [key]: { ...cur, saved: true, content: { ...cur.content, explanations } },
-            },
-          };
-        });
-      },
       setNarrationRate: (narrationRate) => setState((s) => ({ ...s, narrationRate })),
-      resetDemo: () =>
-        setState((s) => ({ ...initial, theme: s.theme, narrationRate: s.narrationRate })),
+      resetDemo: () => setState((s) => ({ ...initial, theme: s.theme })),
       clearLibrary: () => setState((s) => ({ ...s, books: [] })),
     }),
     [state, updateBook, source, backendMessage],

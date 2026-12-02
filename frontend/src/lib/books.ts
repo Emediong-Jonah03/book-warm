@@ -9,7 +9,7 @@ export type Book = {
   cover: number;
   lastOpened: number;
   fileName: string;
-  listen: { chapter: number; chapterId?: string; position: number };
+  listen: { chapter: number; chapterId?: string; position: number; pageNumber?: number; segmentIndex?: number };
   backend?: boolean;
 };
 export type InsightContent = {

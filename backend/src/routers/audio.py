@@ -166,7 +166,10 @@ async def get_page_audio_chunk(
     db: AsyncSession = Depends(get_db),
 ):
     if page_number < 1 or chunk_index < 0:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Page and chunk indexes must be positive")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Page number must be positive and chunk index cannot be negative",
+        )
     try:
         audio_path = await audio_service.get_page_audio_chunk_path(
             db=db,

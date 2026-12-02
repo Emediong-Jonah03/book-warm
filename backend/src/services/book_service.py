@@ -149,6 +149,8 @@ async def update_listening_position(
     book_id: uuid.UUID,
     listening_chapter_id: uuid.UUID | None,
     listening_position_seconds: float,
+    listening_page_number: int | None = None,
+    listening_chunk_index: int | None = None,
 ) -> Book | None:
     book = await db.get(Book, book_id)
     if book is None:
@@ -157,8 +159,17 @@ async def update_listening_position(
         chapter = await db.get(Chapter, listening_chapter_id)
         if chapter is None or chapter.book_id != book_id:
             raise ValueError("listening_chapter_id must belong to this book")
+    if listening_page_number is not None:
+        if listening_page_number < 1 or (book.total_pages is not None and listening_page_number > book.total_pages):
+            raise ValueError("listening_page_number must be within this book")
+        if listening_chunk_index is None or listening_chunk_index < 0:
+            raise ValueError("listening_chunk_index must be a non-negative integer")
+    elif listening_chunk_index is not None:
+        raise ValueError("listening_chunk_index requires listening_page_number")
     book.listening_chapter_id = listening_chapter_id
     book.listening_position_seconds = listening_position_seconds
+    book.listening_page_number = listening_page_number
+    book.listening_chunk_index = listening_chunk_index
     await db.commit()
     await db.refresh(book)
     return book

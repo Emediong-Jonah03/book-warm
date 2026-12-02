@@ -77,6 +77,10 @@ class Book(Base):
         server_default=text("0"),
     )
 
+    # Page-based narration needs these alongside the within-segment offset.
+    listening_page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    listening_chunk_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
