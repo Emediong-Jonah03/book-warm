@@ -5,33 +5,23 @@ import {
   ChevronLeft,
   ChevronRight,
   Headphones,
-  ListTree,
   Loader2,
   Mic,
   MicOff,
   Minus,
   Pencil,
   Plus,
+  Send,
+  Sparkles,
+  Volume2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import { useStore } from "@/lib/store";
-import { useNarration } from "@/lib/narration";
-import { chapterForPage, pageParagraphs } from "@/lib/books";
-import { explainPassage, pdfUrl } from "@/lib/api";
-import { NarrationBar } from "@/components/reader/narration-bar";
-import { ListeningView } from "@/components/reader/listening-view";
 import {
   chapterForPage,
   formatTime,
@@ -72,16 +62,7 @@ type BookAudioSnapshot = {
 function Reader() {
   const { bookId } = Route.useParams();
   const { page: requestedPage } = Route.useSearch();
-  const {
-    getBook,
-    updateBook,
-    source,
-    getInsight,
-    generateInsight,
-    saveReadingPosition,
-    saveListeningPosition,
-    saveExplanation: saveExplanationToStore,
-  } = useStore();
+  const { getBook, updateBook, source, getInsight, generateInsight, saveReadingPosition, saveListeningPosition, saveExplanation: saveExplanationToStore } = useStore();
   const book = getBook(bookId);
   const [page, setPage] = useState(requestedPage ?? book?.currentPage ?? 1);
   const [insight, setInsight] = useState<ChapterInsight | null>(null);
@@ -114,15 +95,6 @@ function Reader() {
   const [chapterEditSaving, setChapterEditSaving] = useState(false);
   const [chapterEditError, setChapterEditError] = useState("");
   const [zoom, setZoom] = useState(1);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [tab, setTab] = useState<CompanionTab>("insights");
-  const [drawer, setDrawer] = useState(false);
-  const [askOpen, setAskOpen] = useState(false);
-  const [messages, setMessages] = useState<AskMessage[]>([]);
-  const [passage, setPassage] = useState("");
-  const [bubble, setBubble] = useState<Bubble | null>(null);
-  const [explain, setExplain] = useState<ExplainState>(EMPTY_EXPLAIN);
-  const [pdfError, setPdfError] = useState("");
   const [Pdf, setPdf] = useState<{
     Document: React.ComponentType<any>;
     Page: React.ComponentType<any>;
@@ -141,10 +113,10 @@ function Reader() {
   const speechRecognition = useRef<any>(null);
   const preparedPageAudio = useRef(new Map<number, Promise<number[]>>());
   const chapterIndex = book ? chapterForPage(book, page) : 0;
-  const demo = !book?.backend;
+  const chapter = book?.chapters[chapterIndex];
+  const demo = source === "demo" || !book?.backend;
 
   useEffect(() => {
-    if (demo) return;
     let live = true;
     void import("react-pdf")
       .then((mod) => {
@@ -154,110 +126,34 @@ function Reader() {
         ).toString();
         if (live) setPdf({ Document: mod.Document, Page: mod.Page });
       })
-      .catch(() => setPdfError("The PDF viewer could not load."));
+      .catch(() => {});
     return () => {
       live = false;
     };
-  }, [demo]);
+  }, []);
   useEffect(() => {
     setPage(requestedPage ?? book?.currentPage ?? 1);
   }, [book?.id, requestedPage]);
   useEffect(() => {
-    if (book && page !== book.currentPage) void saveReadingPosition(book.id, page).catch(() => {});
-  }, [page]);
-  // Chapter-scoped conversation: cleared whenever the reading chapter changes.
-  useEffect(() => {
+    setInsight(null);
     setMessages([]);
-    setPassage("");
-    setExplain(EMPTY_EXPLAIN);
-  }, [bookId, chapterIndex]);
-  // Leaving the reader stops audio so nothing plays invisibly.
-  useEffect(
-    () => () => {
-      narration.stopAnswer();
-      narration.pause();
-    },
-    [],
-  );
-
-  const openTab = useCallback(
-    (t: CompanionTab) => {
-      setTab(t);
-      setPanelOpen(true);
-      if (t === "ask") narration.holdForQuestion();
-    },
-    [narration],
-  );
-  const go = useCallback(
-    (p: number) => {
-      if (book) setPage(Math.max(1, Math.min(book.totalPages, p)));
-    },
-    [book],
-  );
-  const openListening = useCallback(() => {
-    if (!book) return;
-    if (narration.bookId !== book.id || narration.status === "idle") {
-      const ch = book.listen.chapter;
-      void narration.start(book, ch, { at: book.listen.position, autoplay: false });
-    }
-    setBubble(null);
-    void navigate({ search: { mode: "listen" } });
-  }, [book, narration, navigate]);
-  const closeListening = useCallback(() => {
-    setAskOpen(false);
-    void navigate({ search: {} });
-  }, [navigate]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (bubble) {
-          setBubble(null);
-          return;
-        }
-        if (listening && !askOpen) {
-          closeListening();
-          return;
-        }
-        if (panelOpen && !listening) {
-          setPanelOpen(false);
-          return;
-        }
-        return;
-      }
-      if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || drawer || askOpen) return;
-      if (e.key === " ") {
-        e.preventDefault();
-        if (book && (narration.bookId !== book.id || narration.status === "idle"))
-          void narration.start(book, chapterIndex);
-        else void narration.toggle();
-      } else if (listening && e.key === "ArrowLeft") narration.skip(-15);
-      else if (listening && e.key === "ArrowRight") narration.skip(15);
-      else if (!listening && (e.key === "ArrowLeft" || e.key === "PageUp")) {
-        e.preventDefault();
-        go(page - 1);
-      } else if (!listening && (e.key === "ArrowRight" || e.key === "PageDown")) {
-        e.preventDefault();
-        go(page + 1);
-      }
+    setSelection("");
+    if (!book || demo) return;
+    let live = true;
+    void getInsight(book, chapterIndex)
+      .then((value) => {
+        if (live) setInsight(value);
+      })
+      .catch((e: unknown) => {
+        if (live) setError(e instanceof Error ? e.message : "Could not load saved insights");
+      });
+    return () => {
+      live = false;
     };
-    // Capture phase: runs before Radix dismiss handlers, so an Escape that closes a sheet doesn't also exit a view.
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [
-    bubble,
-    listening,
-    askOpen,
-    panelOpen,
-    drawer,
-    book,
-    narration,
-    chapterIndex,
-    go,
-    page,
-    closeListening,
-  ]);
-
+  }, [book?.id, chapterIndex, demo]);
+  useEffect(() => {
+    if (book && !demo) void saveReadingPosition(book.id, page).catch(() => {});
+  }, [page]);
   useEffect(() => {
     const onSelect = () => {
       const text = window.getSelection()?.toString().trim() ?? "";
@@ -267,44 +163,25 @@ function Reader() {
         setExplanationSaved(false);
       }
     };
-    const hide = () => setBubble(null);
-    document.addEventListener("mouseup", onUp);
-    document.addEventListener("keyup", onUp);
-    window.addEventListener("scroll", hide, true);
-    return () => {
-      document.removeEventListener("mouseup", onUp);
-      document.removeEventListener("keyup", onUp);
-      window.removeEventListener("scroll", hide, true);
-    };
+    document.addEventListener("mouseup", onSelect);
+    return () => document.removeEventListener("mouseup", onSelect);
   }, []);
 
   useEffect(() => {
-    if (
-      !playing ||
-      audioSource.current !== "book" ||
-      audioPageNumber === null ||
-      audioPageNumber === page
-    )
-      return;
+    if (!playing || audioSource.current !== "book" || audioPageNumber === null || audioPageNumber === page) return;
     void startPageNarration(page);
   }, [page, playing, audioPageNumber]);
-  useEffect(
-    () => () => {
-      speechRecognition.current?.stop();
-      audio.current?.pause();
-      if (answerAudioUrl.current) URL.revokeObjectURL(answerAudioUrl.current);
-    },
-    [],
-  );
+  useEffect(() => () => {
+    speechRecognition.current?.stop();
+    audio.current?.pause();
+    if (answerAudioUrl.current) URL.revokeObjectURL(answerAudioUrl.current);
+  }, []);
 
   if (!book)
     return (
-      <div className="mx-auto max-w-md px-6 py-32 text-center">
-        <h1 className="text-2xl">This book isn't on your shelf</h1>
-        <p className="mt-2 text-sm text-muted-foreground">It may have been removed.</p>
-        <Button asChild variant="outline" className="mt-6">
-          <Link to="/library">Back to library</Link>
-        </Button>
+      <div className="p-12">
+        <p>Book not found.</p>
+        <Link to="/library">Back to library</Link>
       </div>
     );
   const showInsight = async () => {
@@ -333,11 +210,15 @@ function Reader() {
     if (!insight) return "";
     const sections = [
       `Chapter insights. Summary. ${insight.content.summary}`,
-      insight.content.keyPoints.length ? `Key points. ${insight.content.keyPoints.join(". ")}` : "",
+      insight.content.keyPoints.length
+        ? `Key points. ${insight.content.keyPoints.join(". ")}`
+        : "",
       insight.content.concepts.length
         ? `Key concepts. ${insight.content.concepts.map((concept) => `${concept.term}: ${concept.def}`).join(". ")}`
         : "",
-      insight.content.takeaways.length ? `Takeaways. ${insight.content.takeaways.join(". ")}` : "",
+      insight.content.takeaways.length
+        ? `Takeaways. ${insight.content.takeaways.join(". ")}`
+        : "",
       insight.content.explanations.length
         ? `Further explanations. ${insight.content.explanations.map((item) => `${item.q}. ${item.a}`).join(". ")}`
         : "",
@@ -437,13 +318,7 @@ function Reader() {
     element.pause();
     const locatorPage = audioPageRef.current;
     if (locatorPage !== null && !demo) {
-      void saveListeningPosition(
-        book.id,
-        chapterForPage(book, locatorPage),
-        element.currentTime,
-        locatorPage,
-        audioChunkIndexRef.current,
-      ).catch(() => {});
+      void saveListeningPosition(book.id, chapterForPage(book, locatorPage), element.currentTime, locatorPage, audioChunkIndexRef.current).catch(() => {});
     }
     setPlaying(false);
   };
@@ -460,7 +335,9 @@ function Reader() {
       setPlaying(false);
     }
     try {
-      const url = demo ? null : await answerAudio(book, chapterIndex, text);
+      const url = demo
+        ? null
+        : await answerAudio(book, chapterIndex, text);
       if (requestId !== answerRequestId.current) {
         if (url) URL.revokeObjectURL(url);
         return;
@@ -531,12 +408,9 @@ function Reader() {
     }
 
     setDictationError("");
-    const Recognition =
-      (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
+    const Recognition = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
     if (!Recognition) {
-      setDictationError(
-        "Voice typing is not supported by this browser. You can still type your question.",
-      );
+      setDictationError("Voice typing is not supported by this browser. You can still type your question.");
       return;
     }
 
@@ -561,9 +435,7 @@ function Reader() {
         else interimText += transcript;
       }
       if (finalText.trim()) {
-        setQuestion(
-          (current) => `${current.trimEnd()}${current.trim() ? " " : ""}${finalText.trim()}`,
-        );
+        setQuestion((current) => `${current.trimEnd()}${current.trim() ? " " : ""}${finalText.trim()}`);
       }
       setDictationInterim(interimText.trim());
     };
@@ -571,9 +443,7 @@ function Reader() {
       setDictating(false);
       setDictationInterim("");
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setDictationError(
-          "Microphone access was blocked. Allow microphone access in your browser to dictate.",
-        );
+        setDictationError("Microphone access was blocked. Allow microphone access in your browser to dictate.");
       } else if (event.error !== "no-speech" && event.error !== "aborted") {
         setDictationError("Voice typing stopped. You can continue by typing your question.");
       }
@@ -620,18 +490,11 @@ function Reader() {
     element.src = pageAudioUrl(book.id, pageNumber, segment);
     element.playbackRate = playbackRate;
     element.load();
-    if (chunks[index + 1] !== undefined)
-      preloadAudioUrl(pageAudioUrl(book.id, pageNumber, chunks[index + 1]!));
+    if (chunks[index + 1] !== undefined) preloadAudioUrl(pageAudioUrl(book.id, pageNumber, chunks[index + 1]!));
     if (offset > 0) {
       await new Promise<void>((resolve, reject) => {
-        const onReady = () => {
-          cleanup();
-          resolve();
-        };
-        const onError = () => {
-          cleanup();
-          reject(new Error("The saved narration segment could not be loaded."));
-        };
+        const onReady = () => { cleanup(); resolve(); };
+        const onError = () => { cleanup(); reject(new Error("The saved narration segment could not be loaded.")); };
         const cleanup = () => {
           element.removeEventListener("loadedmetadata", onReady);
           element.removeEventListener("error", onError);
@@ -647,23 +510,12 @@ function Reader() {
     await element.play();
     preloadNextPageNarration(pageNumber);
     if (!demo) {
-      void saveListeningPosition(
-        book.id,
-        chapterForPage(book, pageNumber),
-        offset,
-        pageNumber,
-        index,
-      ).catch(() => {});
+      void saveListeningPosition(book.id, chapterForPage(book, pageNumber), offset, pageNumber, index).catch(() => {});
     }
     setPlaying(true);
   };
 
-  const playChapterChunk = async (
-    chapterId: string,
-    chunks: number[],
-    index: number,
-    offset = 0,
-  ) => {
+  const playChapterChunk = async (chapterId: string, chunks: number[], index: number, offset = 0) => {
     const element = audio.current;
     if (!element || chunks[index] === undefined) return;
     audioChunksRef.current = chunks;
@@ -683,14 +535,8 @@ function Reader() {
     if (chunks[index + 1] !== undefined) preloadAudioUrl(chapterAudioUrl(chapterId, index + 1));
     if (offset > 0) {
       await new Promise<void>((resolve, reject) => {
-        const onReady = () => {
-          cleanup();
-          resolve();
-        };
-        const onError = () => {
-          cleanup();
-          reject(new Error("The saved chapter narration could not be loaded."));
-        };
+        const onReady = () => { cleanup(); resolve(); };
+        const onError = () => { cleanup(); reject(new Error("The saved chapter narration could not be loaded.")); };
         const cleanup = () => {
           element.removeEventListener("loadedmetadata", onReady);
           element.removeEventListener("error", onError);
@@ -705,11 +551,7 @@ function Reader() {
     setPlaying(true);
   };
 
-  const startChapterNarration = async (
-    chapterIndexToPlay = chapterIndex,
-    chunkIndex = 0,
-    offset = 0,
-  ) => {
+  const startChapterNarration = async (chapterIndexToPlay = chapterIndex, chunkIndex = 0, offset = 0) => {
     const targetChapter = book.chapters[chapterIndexToPlay];
     if (demo || !targetChapter?.id) {
       setAudioError("Chapter narration requires a connected backend.");
@@ -725,8 +567,7 @@ function Reader() {
       if (requestId !== audioRequestId.current) return;
       const chunks = Array.from({ length: prepared.total_chunks }, (_, index) => index);
       if (!chunks.length) throw new Error("This chapter has no readable text for narration.");
-      if (chunkIndex >= chunks.length)
-        throw new Error("The saved chapter narration segment no longer exists.");
+      if (chunkIndex >= chunks.length) throw new Error("The saved chapter narration segment no longer exists.");
       await playChapterChunk(targetChapter.id, chunks, chunkIndex, offset);
       setAudioPreparing(false);
     } catch (e) {
@@ -738,11 +579,7 @@ function Reader() {
   };
 
   const toggleChapterNarration = async () => {
-    if (
-      audioSource.current === "chapter" &&
-      chapterAudioId.current === chapter?.id &&
-      audio.current
-    ) {
+    if (audioSource.current === "chapter" && chapterAudioId.current === chapter?.id && audio.current) {
       if (playing) {
         audio.current.pause();
         setPlaying(false);
@@ -758,18 +595,16 @@ function Reader() {
   const preloadNextPageNarration = (pageNumber: number) => {
     const nextPage = pageNumber + 1;
     if (demo || nextPage > book.totalPages || preparedPageAudio.current.has(nextPage)) return;
-    const preparation = preparePageAudio(book.id, nextPage)
-      .then((result) => {
-        const chunks = Array.from({ length: result.total_chunks }, (_, index) => index);
-        if (chunks.length > 0) {
-          preloadAudioUrl(pageAudioUrl(book.id, nextPage, chunks[0]!));
-        }
-        return chunks;
-      })
-      .catch((error: unknown) => {
-        preparedPageAudio.current.delete(nextPage);
-        throw error;
-      });
+    const preparation = preparePageAudio(book.id, nextPage).then((result) => {
+      const chunks = Array.from({ length: result.total_chunks }, (_, index) => index);
+      if (chunks.length > 0) {
+        preloadAudioUrl(pageAudioUrl(book.id, nextPage, chunks[0]!));
+      }
+      return chunks;
+    }).catch((error: unknown) => {
+      preparedPageAudio.current.delete(nextPage);
+      throw error;
+    });
     preparedPageAudio.current.set(nextPage, preparation);
     void preparation.catch(() => {});
   };
@@ -789,16 +624,12 @@ function Reader() {
       const pending = preparedPageAudio.current.get(pageNumber);
       const chunks = pending
         ? await pending
-        : Array.from(
-            { length: (await preparePageAudio(book.id, pageNumber)).total_chunks },
-            (_, index) => index,
-          );
+        : Array.from({ length: (await preparePageAudio(book.id, pageNumber)).total_chunks }, (_, index) => index);
       preparedPageAudio.current.delete(pageNumber);
       if (requestId !== audioRequestId.current) return;
       if (chunks.length === 0)
         throw new Error(`Page ${pageNumber} does not contain readable text for narration.`);
-      if (chunkIndex >= chunks.length)
-        throw new Error("The saved narration segment no longer exists.");
+      if (chunkIndex >= chunks.length) throw new Error("The saved narration segment no longer exists.");
       await playPageChunk(pageNumber, chunks, chunkIndex, offset);
       setAudioPreparing(false);
       setAudioError("");
@@ -831,11 +662,7 @@ function Reader() {
       if (savedPage !== page) setPage(savedPage);
       await startPageNarration(savedPage, book.listen.segmentIndex ?? 0, book.listen.position);
     } else if (book.listen.chapterId) {
-      await startChapterNarration(
-        book.listen.chapter,
-        book.listen.segmentIndex ?? 0,
-        book.listen.position,
-      );
+      await startChapterNarration(book.listen.chapter, book.listen.segmentIndex ?? 0, book.listen.position);
     }
   };
   const cancelNarrationPreparation = () => {
@@ -873,9 +700,7 @@ function Reader() {
     try {
       const updated = await updateChapterDetails(chapter.id, { title });
       updateBook(book.id, {
-        chapters: book.chapters.map((item, index) =>
-          index === chapterIndex ? { ...item, title: updated.title } : item,
-        ),
+        chapters: book.chapters.map((item, index) => index === chapterIndex ? { ...item, title: updated.title } : item),
       });
       setChapterDialogOpen(false);
     } catch (e) {
@@ -938,13 +763,7 @@ function Reader() {
       audio.current.pause();
       const locatorPage = audioPageRef.current;
       if (audioSource.current === "book" && locatorPage !== null && !demo) {
-        void saveListeningPosition(
-          book.id,
-          chapterForPage(book, locatorPage),
-          audio.current.currentTime,
-          locatorPage,
-          audioChunkIndexRef.current,
-        ).catch(() => {});
+        void saveListeningPosition(book.id, chapterForPage(book, locatorPage), audio.current.currentTime, locatorPage, audioChunkIndexRef.current).catch(() => {});
       }
       setPlaying(false);
     } else {
@@ -973,59 +792,27 @@ function Reader() {
   const hasAudioForCurrentPage = audioSource.current === "book" && audioPageNumber === page;
 
   return (
-    <div
-      className={`mx-auto max-w-7xl px-5 py-6 lg:px-8 ${audioSource.current === "book" && audioPageNumber !== null && !listening ? "pb-28" : ""}`}
-    >
+    <div className={`mx-auto max-w-7xl px-5 py-6 lg:px-8 ${audioSource.current === "book" && audioPageNumber !== null && !listening ? "pb-28" : ""}`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-border pb-4">
         <Button variant="ghost" size="sm" asChild>
-          <Link to="/library" aria-label="Back to library">
-            <ArrowLeft />
-            <span className="hidden sm:inline">Library</span>
+          <Link to="/library">
+            <ArrowLeft className="mr-1 h-4 w-4" />
+            Library
           </Link>
         </Button>
         <span className="text-muted-foreground">/</span>
         <span className="font-serif">{book.title}</span>
-        <select
-          aria-label="Select chapter"
-          value={chapterIndex}
-          onChange={(event) => {
-            const selected = book.chapters[Number(event.target.value)];
-            if (selected) setPage(selected.start);
-          }}
-          className="max-w-48 truncate rounded border bg-background px-2 py-1 text-sm"
-        >
-          {book.chapters.map((item, index) => (
-            <option key={item.id ?? item.title} value={index}>
-              {item.title}
-            </option>
-          ))}
+        <select aria-label="Select chapter" value={chapterIndex} onChange={(event) => {const selected=book.chapters[Number(event.target.value)];if(selected)setPage(selected.start);}} className="max-w-48 truncate rounded border bg-background px-2 py-1 text-sm">
+          {book.chapters.map((item, index) => <option key={item.id ?? item.title} value={index}>{item.title}</option>)}
         </select>
         {book.backend && chapter?.id && (
           <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void toggleChapterNarration()}
-              disabled={audioPreparing}
-            >
+            <Button variant="ghost" size="sm" onClick={() => void toggleChapterNarration()} disabled={audioPreparing}>
               <Headphones className="mr-2 h-4 w-4" />
-              {audioSource.current === "chapter" && chapterAudioId.current === chapter.id
-                ? playing
-                  ? "Pause chapter"
-                  : "Resume chapter"
-                : "Listen to chapter"}
+              {audioSource.current === "chapter" && chapterAudioId.current === chapter.id ? (playing ? "Pause chapter" : "Resume chapter") : "Listen to chapter"}
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void openChapterEditor()}
-              disabled={chapterEditLoading}
-            >
-              {chapterEditLoading ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Pencil className="mr-2 h-4 w-4" />
-              )}
+            <Button variant="ghost" size="sm" onClick={() => void openChapterEditor()} disabled={chapterEditLoading}>
+              {chapterEditLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pencil className="mr-2 h-4 w-4" />}
               Edit chapter
             </Button>
           </>
@@ -1035,21 +822,14 @@ function Reader() {
           variant={audioSource.current === "book" && playing ? "secondary" : "outline"}
           size="sm"
           disabled={audioSource.current === "answer" || audioPreparing}
-          onClick={() => (hasAudioForCurrentPage ? void togglePlay() : void startListening())}
+          onClick={() => hasAudioForCurrentPage ? void togglePlay() : void startListening()}
         >
           <Headphones className="mr-2 h-4 w-4" />
           {hasAudioForCurrentPage ? (playing ? "Pause audio" : "Resume audio") : "Listen along"}
         </Button>
         {(book.listen.pageNumber !== undefined || book.listen.chapterId !== undefined) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={audioPreparing || audioSource.current === "answer"}
-            onClick={() => void resumeSavedListening()}
-          >
-            {book.listen.pageNumber !== undefined
-              ? `Resume saved audio · p. ${book.listen.pageNumber}`
-              : "Resume saved chapter audio"}
+          <Button variant="ghost" size="sm" disabled={audioPreparing || audioSource.current === "answer"} onClick={() => void resumeSavedListening()}>
+            {book.listen.pageNumber !== undefined ? `Resume saved audio · p. ${book.listen.pageNumber}` : "Resume saved chapter audio"}
           </Button>
         )}
       </div>
@@ -1057,42 +837,17 @@ function Reader() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Edit chapter title</DialogTitle>
-            <DialogDescription>
-              Update the title used in your chapter list and reader.
-            </DialogDescription>
+            <DialogDescription>Update the title used in your chapter list and reader.</DialogDescription>
           </DialogHeader>
-          {chapterEditLoading && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading chapter details…
-            </p>
-          )}
+          {chapterEditLoading && <p role="status" className="text-sm text-muted-foreground">Loading chapter details…</p>}
           <label className="space-y-2 text-sm font-medium">
             Chapter title
-            <Input
-              value={chapterTitleDraft}
-              maxLength={255}
-              disabled={chapterEditLoading || chapterEditSaving}
-              onChange={(event) => setChapterTitleDraft(event.target.value)}
-              autoFocus
-            />
+            <Input value={chapterTitleDraft} maxLength={255} disabled={chapterEditLoading || chapterEditSaving} onChange={(event) => setChapterTitleDraft(event.target.value)} autoFocus />
           </label>
-          {chapterEditError && (
-            <p role="alert" className="text-sm text-destructive">
-              {chapterEditError}
-            </p>
-          )}
+          {chapterEditError && <p role="alert" className="text-sm text-destructive">{chapterEditError}</p>}
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setChapterDialogOpen(false)}
-              disabled={chapterEditLoading || chapterEditSaving}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={() => void saveChapterTitle()}
-              disabled={chapterEditLoading || chapterEditSaving || !chapterTitleDraft.trim()}
-            >
+            <Button variant="outline" onClick={() => setChapterDialogOpen(false)} disabled={chapterEditLoading || chapterEditSaving}>Cancel</Button>
+            <Button onClick={() => void saveChapterTitle()} disabled={chapterEditLoading || chapterEditSaving || !chapterTitleDraft.trim()}>
               {chapterEditSaving ? "Saving…" : "Save title"}
             </Button>
           </DialogFooter>
@@ -1104,25 +859,11 @@ function Reader() {
         onTimeUpdate={() => {
           const seconds = audio.current?.currentTime ?? 0;
           setAudioTime(seconds);
-          if (
-            (audioSource.current === "book" || audioSource.current === "chapter") &&
-            !demo &&
-            Math.floor(seconds) !== Math.floor(lastAudioSave.current)
-          ) {
+          if ((audioSource.current === "book" || audioSource.current === "chapter") && !demo && Math.floor(seconds) !== Math.floor(lastAudioSave.current)) {
             lastAudioSave.current = seconds;
             const locatorPage = audioPageRef.current;
-            const locatorChapter =
-              locatorPage !== null
-                ? chapterForPage(book, locatorPage)
-                : book.chapters.findIndex((item) => item.id === chapterAudioId.current);
-            if (locatorChapter >= 0)
-              void saveListeningPosition(
-                book.id,
-                locatorChapter,
-                seconds,
-                locatorPage ?? undefined,
-                audioChunkIndexRef.current,
-              ).catch(() => {});
+            const locatorChapter = locatorPage !== null ? chapterForPage(book, locatorPage) : book.chapters.findIndex((item) => item.id === chapterAudioId.current);
+            if (locatorChapter >= 0) void saveListeningPosition(book.id, locatorChapter, seconds, locatorPage ?? undefined, audioChunkIndexRef.current).catch(() => {});
           }
         }}
         onEnded={() => {
@@ -1140,70 +881,35 @@ function Reader() {
             if (audioSource.current === "answer") {
               setAudioNarration(null);
               setAnswerAudioError("Generated audio could not be loaded.");
-            } else setAudioError("This narration segment could not be loaded.");
+            }
+            else setAudioError("This narration segment could not be loaded.");
           }
         }}
         className="hidden"
       />
       {audioPreparing && (
-        <div
-          role="status"
-          className="my-3 flex items-center gap-3 rounded-lg border bg-card px-4 py-3 text-sm"
-        >
+        <div role="status" className="my-3 flex items-center gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
           <Loader2 className="h-4 w-4 animate-spin text-primary" />
           <span className="flex-1">Preparing narration for page {page}…</span>
-          <Button variant="ghost" size="sm" onClick={cancelNarrationPreparation}>
-            Cancel
-          </Button>
+          <Button variant="ghost" size="sm" onClick={cancelNarrationPreparation}>Cancel</Button>
         </div>
       )}
       {audioError && !listening && (
-        <div
-          role="alert"
-          className="my-3 flex items-center gap-3 rounded-lg border border-destructive/30 bg-card px-4 py-3 text-sm"
-        >
+        <div role="alert" className="my-3 flex items-center gap-3 rounded-lg border border-destructive/30 bg-card px-4 py-3 text-sm">
           <span className="flex-1 text-destructive">{audioError}</span>
-          {audioPageNumber !== null && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                void startPageNarration(
-                  audioPageNumber,
-                  audioChunkIndexRef.current,
-                  audio.current?.currentTime ?? 0,
-                )
-              }
-            >
-              Retry
-            </Button>
-          )}
+          {audioPageNumber !== null && <Button variant="outline" size="sm" onClick={() => void startPageNarration(audioPageNumber, audioChunkIndexRef.current, audio.current?.currentTime ?? 0)}>Retry</Button>}
         </div>
       )}
       {listening ? (
         <section className="mx-auto max-w-xl py-16 text-center">
           <div className="mx-auto mb-6 grid h-36 w-36 place-items-center rounded-full bg-primary/10 text-primary">
-            <Volume2
-              className={`h-12 w-12 ${playing ? "animate-pulse motion-reduce:animate-none" : ""}`}
-            />
+            <Volume2 className={`h-12 w-12 ${playing ? "animate-pulse motion-reduce:animate-none" : ""}`} />
           </div>
           <p className="text-sm text-muted-foreground">Listening mode · {chapter?.title}</p>
           <h1 className="mt-2 font-serif text-3xl">{book.title}</h1>
           <div className="mx-auto mt-7 flex max-w-sm items-center gap-3">
             <span className="text-xs tabular-nums">{formatTime(audioTime)}</span>
-            <input
-              aria-label="Narration position"
-              type="range"
-              min="0"
-              max={Math.max(audio.current?.duration || audioTime + 1, 1)}
-              value={Math.min(audioTime, audio.current?.duration || audioTime + 1)}
-              onChange={(event) => {
-                const seconds = Number(event.target.value);
-                if (audio.current) audio.current.currentTime = seconds;
-                setAudioTime(seconds);
-              }}
-              className="flex-1 accent-primary"
-            />
+            <input aria-label="Narration position" type="range" min="0" max={Math.max(audio.current?.duration || audioTime + 1, 1)} value={Math.min(audioTime, audio.current?.duration || audioTime + 1)} onChange={(event) => { const seconds = Number(event.target.value); if (audio.current) audio.current.currentTime = seconds; setAudioTime(seconds); }} className="flex-1 accent-primary" />
             <span className="text-xs tabular-nums">{formatTime(audio.current?.duration ?? 0)}</span>
           </div>
           <div className="mt-6 flex justify-center gap-3">
@@ -1213,59 +919,14 @@ function Reader() {
                 setListening(false);
               }}
             >
-              Back to page
+                Back to page
             </Button>
             <Button onClick={togglePlay}>{playing ? "Pause" : "Play"}</Button>
-            <Button
-              variant="outline"
-              onClick={() => {
-                if (audio.current)
-                  audio.current.currentTime = Math.max(0, audio.current.currentTime - 15);
-              }}
-            >
-              -15 sec
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => {
-                if (audio.current)
-                  audio.current.currentTime = Math.min(
-                    audio.current.duration || Infinity,
-                    audio.current.currentTime + 15,
-                  );
-              }}
-            >
-              +15 sec
-            </Button>
-            <label className="flex items-center gap-2 text-xs">
-              Speed
-              <select
-                aria-label="Playback speed"
-                value={playbackRate}
-                onChange={(e) => {
-                  const rate = Number(e.target.value);
-                  setPlaybackRate(rate);
-                  if (audio.current) audio.current.playbackRate = rate;
-                }}
-                className="rounded border bg-background px-2 py-1"
-              >
-                <option value="0.75">0.75×</option>
-                <option value="1">1×</option>
-                <option value="1.25">1.25×</option>
-                <option value="1.5">1.5×</option>
-                <option value="2">2×</option>
-              </select>
-            </label>
-            <Button variant="outline" disabled={chapterIndex <= 0} onClick={() => moveChapter(-1)}>
-              Previous chapter
-            </Button>
-            <Button
-              variant="outline"
-              disabled={chapterIndex >= book.chapters.length - 1}
-              onClick={() => moveChapter(1)}
-            >
-              Next chapter
-            </Button>
+            <Button variant="outline" onClick={() => { if (audio.current) audio.current.currentTime = Math.max(0, audio.current.currentTime - 15); }}>-15 sec</Button>
+            <Button variant="outline" onClick={() => { if (audio.current) audio.current.currentTime = Math.min(audio.current.duration || Infinity, audio.current.currentTime + 15); }}>+15 sec</Button>
+            <label className="flex items-center gap-2 text-xs">Speed<select aria-label="Playback speed" value={playbackRate} onChange={e => {const rate=Number(e.target.value);setPlaybackRate(rate);if(audio.current)audio.current.playbackRate=rate;}} className="rounded border bg-background px-2 py-1"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+            <Button variant="outline" disabled={chapterIndex <= 0} onClick={() => moveChapter(-1)}>Previous chapter</Button>
+            <Button variant="outline" disabled={chapterIndex >= book.chapters.length - 1} onClick={() => moveChapter(1)}>Next chapter</Button>
           </div>
           {audioError && (
             <p role="alert" className="mt-4 text-sm text-destructive">
@@ -1286,23 +947,7 @@ function Reader() {
               >
                 <ChevronLeft className="h-4 w-4" />
               </Button>
-              <label className="flex items-center gap-1 text-sm">
-                Page{" "}
-                <input
-                  aria-label="Jump to page"
-                  type="number"
-                  min={1}
-                  max={book.totalPages}
-                  value={page}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    if (Number.isInteger(next) && next >= 1 && next <= book.totalPages)
-                      setPage(next);
-                  }}
-                  className="w-16 rounded border bg-background px-2 py-1"
-                />{" "}
-                of {book.totalPages}
-              </label>
+              <label className="flex items-center gap-1 text-sm">Page <input aria-label="Jump to page" type="number" min={1} max={book.totalPages} value={page} onChange={(event) => {const next=Number(event.target.value);if(Number.isInteger(next)&&next>=1&&next<=book.totalPages)setPage(next);}} className="w-16 rounded border bg-background px-2 py-1"/> of {book.totalPages}</label>
               <Button
                 variant="outline"
                 size="icon"
@@ -1359,7 +1004,7 @@ function Reader() {
                 <div className="overflow-auto rounded bg-muted p-4">
                   <Pdf.Page
                     pageNumber={page}
-                    scale={zoom * 1.2}
+                    scale={zoom}
                     renderTextLayer
                     renderAnnotationLayer
                     className="mx-auto shadow-lg"
@@ -1380,12 +1025,7 @@ function Reader() {
                     Explain selection
                   </Button>
                   {explanation && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={saveExplanation}
-                      disabled={explanationSaved}
-                    >
+                    <Button size="sm" variant="outline" onClick={saveExplanation} disabled={explanationSaved}>
                       {explanationSaved ? "Saved" : "Save explanation"}
                     </Button>
                   )}
@@ -1393,11 +1033,7 @@ function Reader() {
                 {explanation && (
                   <>
                     <p className="mt-3 text-sm">{explanation}</p>
-                    {explanationSaved && (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        Saved to this chapter’s insights.
-                      </p>
-                    )}
+                    {explanationSaved && <p className="mt-1 text-xs text-muted-foreground">Saved to this chapter’s insights.</p>}
                   </>
                 )}
               </div>
@@ -1419,22 +1055,13 @@ function Reader() {
                   {insight ? "Refresh insights" : "Generate insights"}
                 </Button>
                 {insight && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void toggleInsightAudio()}
-                    disabled={answerAudioLoading}
-                  >
+                  <Button size="sm" variant="outline" onClick={() => void toggleInsightAudio()} disabled={answerAudioLoading}>
                     {answerAudioLoading && audioNarration === "insight" ? (
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     ) : (
                       <Volume2 className="mr-2 h-4 w-4" />
                     )}
-                    {audioNarration === "insight"
-                      ? playing
-                        ? "Pause insights"
-                        : "Resume insights"
-                      : "Listen to insights"}
+                    {audioNarration === "insight" ? (playing ? "Pause insights" : "Resume insights") : "Listen to insights"}
                   </Button>
                 )}
               </div>
@@ -1483,28 +1110,13 @@ function Reader() {
               </p>
               <div className="mt-3 max-h-64 space-y-3 overflow-auto">
                 {messages.map((m, i) => (
-                  <div
-                    key={i}
-                    className={`rounded p-3 text-sm ${m.role === "user" ? "bg-muted" : "bg-primary/5"}`}
-                  >
+                  <div key={i} className={`rounded p-3 text-sm ${m.role === "user" ? "bg-muted" : "bg-primary/5"}`}>
                     <p>{m.content}</p>
-                    {m.role === "assistant" && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="mt-2"
-                        disabled={answerAudioLoading}
-                        onClick={() => void playAnswer(m.content)}
-                      >
-                        {answerAudioLoading ? "Preparing audio…" : "Listen"}
-                      </Button>
-                    )}
+                    {m.role === "assistant" && <Button variant="ghost" size="sm" className="mt-2" disabled={answerAudioLoading} onClick={() => void playAnswer(m.content)}>{answerAudioLoading ? "Preparing audio…" : "Listen"}</Button>}
                   </div>
                 ))}
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Use the mic to dictate, then type or edit in the same box.
-              </p>
+              <p className="mt-2 text-xs text-muted-foreground">Use the mic to dictate, then type or edit in the same box.</p>
               <div className="mt-3 flex items-end gap-2">
                 <Textarea
                   value={question}
@@ -1531,112 +1143,29 @@ function Reader() {
                   <Send className="h-4 w-4" />
                 </Button>
               </div>
-              {dictating && (
-                <p role="status" className="mt-2 text-xs text-primary">
-                  Listening… speak now. Tap the mic when you’re done.
-                </p>
-              )}
-              {dictationInterim && (
-                <p className="mt-1 text-xs text-muted-foreground" aria-live="polite">
-                  Hearing: {dictationInterim}
-                </p>
-              )}
-              {dictationError && (
-                <p role="alert" className="mt-2 text-xs text-destructive">
-                  {dictationError}
-                </p>
-              )}
+              {dictating && <p role="status" className="mt-2 text-xs text-primary">Listening… speak now. Tap the mic when you’re done.</p>}
+              {dictationInterim && <p className="mt-1 text-xs text-muted-foreground" aria-live="polite">Hearing: {dictationInterim}</p>}
+              {dictationError && <p role="alert" className="mt-2 text-xs text-destructive">{dictationError}</p>}
               {asking && <p className="mt-2 text-xs text-muted-foreground">Thinking…</p>}
-              {answerAudioError && (
-                <p role="alert" className="mt-2 text-xs text-destructive">
-                  {answerAudioError}
-                </p>
-              )}
-              {audioSource.current === "answer" && (
-                <Button variant="outline" size="sm" className="mt-2" onClick={stopAnswerAudio}>
-                  Stop generated audio
-                </Button>
-              )}
-              {bookAudioSnapshot.current &&
-                audioSource.current !== "answer" &&
-                !answerAudioLoading && (
-                  <Button className="mt-2" onClick={() => void continueListening()}>
-                    Continue listening
-                  </Button>
-                )}
+              {answerAudioError && <p role="alert" className="mt-2 text-xs text-destructive">{answerAudioError}</p>}
+              {audioSource.current === "answer" && <Button variant="outline" size="sm" className="mt-2" onClick={stopAnswerAudio}>Stop generated audio</Button>}
+              {bookAudioSnapshot.current && audioSource.current !== "answer" && !answerAudioLoading && <Button className="mt-2" onClick={() => void continueListening()}>Continue listening</Button>}
             </div>
           </aside>
         </div>
       )}
-      {audioSource.current === "book" &&
-        audioPageNumber !== null &&
-        !listening &&
-        !answerAudioLoading && (
-          <div className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-3xl items-center gap-2 rounded-xl border bg-card/95 p-3 shadow-lg backdrop-blur">
-            <span className="min-w-0 flex-1 truncate text-sm">Playing · {book.title}</span>
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {formatTime(audioTime)}
-            </span>
-            <input
-              aria-label="Narration position"
-              type="range"
-              min="0"
-              max={Math.max(audio.current?.duration || audioTime + 1, 1)}
-              value={Math.min(audioTime, audio.current?.duration || audioTime + 1)}
-              onChange={(event) => {
-                const seconds = Number(event.target.value);
-                if (audio.current) audio.current.currentTime = seconds;
-                setAudioTime(seconds);
-              }}
-              className="w-24 accent-primary sm:w-40"
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                if (audio.current)
-                  audio.current.currentTime = Math.max(0, audio.current.currentTime - 15);
-              }}
-            >
-              −15
-            </Button>
-            <Button size="sm" onClick={() => void togglePlay()}>
-              {playing ? "Pause" : "Play"}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                if (audio.current)
-                  audio.current.currentTime = Math.min(
-                    audio.current.duration || Infinity,
-                    audio.current.currentTime + 15,
-                  );
-              }}
-            >
-              +15
-            </Button>
-            <select
-              aria-label="Playback speed"
-              value={playbackRate}
-              onChange={(event) => {
-                const rate = Number(event.target.value);
-                setPlaybackRate(rate);
-                if (audio.current) audio.current.playbackRate = rate;
-              }}
-              className="rounded border bg-background px-2 py-1 text-xs"
-            >
-              <option value="0.75">0.75×</option>
-              <option value="1">1×</option>
-              <option value="1.25">1.25×</option>
-              <option value="1.5">1.5×</option>
-              <option value="2">2×</option>
-            </select>
-            <Button size="sm" variant="outline" onClick={() => setListening(true)}>
-              Open Listening
-            </Button>
-          </div>
-        )}
+      {audioSource.current === "book" && audioPageNumber !== null && !listening && !answerAudioLoading && (
+        <div className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-3xl items-center gap-2 rounded-xl border bg-card/95 p-3 shadow-lg backdrop-blur">
+          <span className="min-w-0 flex-1 truncate text-sm">Playing · {book.title}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{formatTime(audioTime)}</span>
+          <input aria-label="Narration position" type="range" min="0" max={Math.max(audio.current?.duration || audioTime + 1, 1)} value={Math.min(audioTime, audio.current?.duration || audioTime + 1)} onChange={event => {const seconds=Number(event.target.value);if(audio.current)audio.current.currentTime=seconds;setAudioTime(seconds);}} className="w-24 accent-primary sm:w-40" />
+          <Button size="sm" variant="outline" onClick={() => {if(audio.current)audio.current.currentTime=Math.max(0,audio.current.currentTime-15);}}>−15</Button>
+          <Button size="sm" onClick={() => void togglePlay()}>{playing ? "Pause" : "Play"}</Button>
+          <Button size="sm" variant="outline" onClick={() => {if(audio.current)audio.current.currentTime=Math.min(audio.current.duration||Infinity,audio.current.currentTime+15);}}>+15</Button>
+          <select aria-label="Playback speed" value={playbackRate} onChange={event=>{const rate=Number(event.target.value);setPlaybackRate(rate);if(audio.current)audio.current.playbackRate=rate;}} className="rounded border bg-background px-2 py-1 text-xs"><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+          <Button size="sm" variant="outline" onClick={() => setListening(true)}>Open Listening</Button>
+        </div>
+      )}
     </div>
   );
 }

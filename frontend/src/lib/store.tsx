@@ -16,7 +16,6 @@ import {
   listBooks,
   savePassageExplanation as savePassageToApi,
   saveListeningPosition as saveListeningToApi,
-  savePassageExplanation,
   saveReadingPosition as saveReadingToApi,
 } from "./api";
 
@@ -58,12 +57,6 @@ type Ctx = State & {
   ) => Promise<void>;
   refreshBackendInsights: () => Promise<void>;
   toggleSaved: (key: string) => void;
-  saveExplanation: (
-    book: Book,
-    chapter: number,
-    passage: string,
-    explanation: string,
-  ) => Promise<void>;
   setNarrationRate: (rate: number) => void;
   resetDemo: () => void;
   clearLibrary: () => void;
@@ -239,6 +232,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const i = s.insights[key];
           return i ? { ...s, insights: { ...s.insights, [key]: { ...i, saved: !i.saved } } } : s;
         }),
+      setNarrationRate: (narrationRate) => setState((s) => ({ ...s, narrationRate })),
       resetDemo: () => setState((s) => ({ ...initial, theme: s.theme })),
       clearLibrary: () => setState((s) => ({ ...s, books: [] })),
     }),
