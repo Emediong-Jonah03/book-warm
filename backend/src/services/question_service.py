@@ -9,6 +9,7 @@ from models.data_tables import Chapter
 from schema.schema import ChapterQuestionRequest
 from services.ai_service import complete_chat, get_inference_client, log_inference_error
 
+
 def _relevant_context(chapter_text: str, question: str, selected_passage: str | None) -> str:
     if selected_passage:
         selected = selected_passage.strip()
