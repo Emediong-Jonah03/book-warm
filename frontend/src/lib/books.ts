@@ -1,4 +1,10 @@
-export type Chapter = { id?: string; title: string; start: number; end: number; extractedText?: string };
+export type Chapter = {
+  id?: string;
+  title: string;
+  start: number;
+  end: number;
+  extractedText?: string;
+};
 export type Book = {
   id: string;
   title: string;
@@ -9,7 +15,13 @@ export type Book = {
   cover: number;
   lastOpened: number;
   fileName: string;
-  listen: { chapter: number; chapterId?: string; position: number; pageNumber?: number; segmentIndex?: number };
+  listen: {
+    chapter: number;
+    chapterId?: string;
+    position: number;
+    pageNumber?: number;
+    segmentIndex?: number;
+  };
   backend?: boolean;
 };
 export type InsightContent = {
@@ -39,37 +51,122 @@ function chapters(titles: string[], pagesEach: number[]): Chapter[] {
 }
 
 function make(
-  id: string, title: string, author: string | undefined, titles: string[], sizes: number[],
-  cover: number, currentPage: number, lastOpened: number,
+  id: string,
+  title: string,
+  author: string | undefined,
+  titles: string[],
+  sizes: number[],
+  cover: number,
+  currentPage: number,
+  lastOpened: number,
 ): Book {
   const ch = chapters(titles, sizes);
   const total = ch[ch.length - 1]?.end ?? 1;
   return {
-    id, title, ...(author ? { author } : {}), chapters: ch, totalPages: total,
-    currentPage, cover, lastOpened, fileName: `${id}.pdf`, listen: { chapter: 0, position: 0 },
+    id,
+    title,
+    ...(author ? { author } : {}),
+    chapters: ch,
+    totalPages: total,
+    currentPage,
+    cover,
+    lastOpened,
+    fileName: `${id}.pdf`,
+    listen: { chapter: 0, position: 0 },
   };
 }
 
 // lastOpened values are fixed offsets so server and browser render the same order.
 export const SAMPLE_BOOKS: Book[] = [
-  make("the-quiet-orchard", "The Quiet Orchard", "Mara Ellison",
-    ["Before the Frost", "A Ledger of Seasons", "The Grafting", "Letters Under Bark", "What the Bees Knew", "Harvest Without Hands", "Fallow"],
-    [14, 18, 16, 20], 1, 61, 9),
-  make("notes-on-slow-thinking", "Notes on Slow Thinking", "Idris Calloway",
-    ["The Case for Delay", "Attention as a Garden", "Small Rooms, Large Ideas", "The Patience Machine", "Unfinished Thoughts"],
-    [22, 18, 20], 4, 23, 8),
-  make("salt-and-cartography", "Salt & Cartography", "Wren Halvorsen",
-    ["Coastlines", "The First Map", "Errors of the Compass", "Islands That Moved", "A Sea of Names", "Return"],
-    [16, 14, 18], 3, 88, 7),
-  make("the-lamplighters-year", "The Lamplighter's Year", undefined,
+  make(
+    "the-quiet-orchard",
+    "The Quiet Orchard",
+    "Mara Ellison",
+    [
+      "Before the Frost",
+      "A Ledger of Seasons",
+      "The Grafting",
+      "Letters Under Bark",
+      "What the Bees Knew",
+      "Harvest Without Hands",
+      "Fallow",
+    ],
+    [14, 18, 16, 20],
+    1,
+    61,
+    9,
+  ),
+  make(
+    "notes-on-slow-thinking",
+    "Notes on Slow Thinking",
+    "Idris Calloway",
+    [
+      "The Case for Delay",
+      "Attention as a Garden",
+      "Small Rooms, Large Ideas",
+      "The Patience Machine",
+      "Unfinished Thoughts",
+    ],
+    [22, 18, 20],
+    4,
+    23,
+    8,
+  ),
+  make(
+    "salt-and-cartography",
+    "Salt & Cartography",
+    "Wren Halvorsen",
+    [
+      "Coastlines",
+      "The First Map",
+      "Errors of the Compass",
+      "Islands That Moved",
+      "A Sea of Names",
+      "Return",
+    ],
+    [16, 14, 18],
+    3,
+    88,
+    7,
+  ),
+  make(
+    "the-lamplighters-year",
+    "The Lamplighter's Year",
+    undefined,
     ["January Wicks", "The Oil Merchant", "Midsummer Without Dark", "A Street Remembers", "Embers"],
-    [18, 20], 6, 1, 3),
-  make("houses-of-paper", "Houses of Paper", "Teodor Wilk",
-    ["Foundations", "On Folding", "The Architect's Daughter", "Weightless Walls", "Rain", "Renovation", "Last Light"],
-    [12, 16, 14], 5, 40, 5),
-  make("a-grammar-of-rivers", "A Grammar of Rivers", "Seren Achebe-Lund",
+    [18, 20],
+    6,
+    1,
+    3,
+  ),
+  make(
+    "houses-of-paper",
+    "Houses of Paper",
+    "Teodor Wilk",
+    [
+      "Foundations",
+      "On Folding",
+      "The Architect's Daughter",
+      "Weightless Walls",
+      "Rain",
+      "Renovation",
+      "Last Light",
+    ],
+    [12, 16, 14],
+    5,
+    40,
+    5,
+  ),
+  make(
+    "a-grammar-of-rivers",
+    "A Grammar of Rivers",
+    "Seren Achebe-Lund",
     ["Source", "Tributaries", "The Long Bend", "Delta"],
-    [24, 20], 2, 0, 1),
+    [24, 20],
+    2,
+    0,
+    1,
+  ),
 ];
 
 const SENTENCES = [
@@ -97,7 +194,10 @@ export function pageParagraphs(bookId: string, page: number): string[] {
   let h = 0;
   for (const c of bookId) h = (h * 31 + c.charCodeAt(0)) % 997;
   return Array.from({ length: 4 }, (_, i) =>
-    Array.from({ length: 4 }, (_, j) => SENTENCES[(h + page * 7 + i * 5 + j * 3) % SENTENCES.length] ?? "").join(" "),
+    Array.from(
+      { length: 4 },
+      (_, j) => SENTENCES[(h + page * 7 + i * 5 + j * 3) % SENTENCES.length] ?? "",
+    ).join(" "),
   );
 }
 
@@ -131,9 +231,18 @@ export function mockInsight(book: Book, chapter: number): InsightContent {
       "Characters are defined less by what they decide than by what they return to.",
     ],
     concepts: [
-      { term: "Slow attention", def: "Staying with an idea long enough for its full shape to appear, instead of resolving it quickly." },
-      { term: "The long middle", def: "The extended, unremarkable stretch between beginnings and endings where most change actually happens." },
-      { term: "Returning image", def: "A motif reintroduced late in a chapter so that the reader feels the distance travelled." },
+      {
+        term: "Slow attention",
+        def: "Staying with an idea long enough for its full shape to appear, instead of resolving it quickly.",
+      },
+      {
+        term: "The long middle",
+        def: "The extended, unremarkable stretch between beginnings and endings where most change actually happens.",
+      },
+      {
+        term: "Returning image",
+        def: "A motif reintroduced late in a chapter so that the reader feels the distance travelled.",
+      },
     ],
     takeaways: [
       "Notice which ideas you keep coming back to — they are quietly shaping you.",
@@ -141,8 +250,14 @@ export function mockInsight(book: Book, chapter: number): InsightContent {
       "A routine can be a way of seeing, not just a way of doing.",
     ],
     explanations: [
-      { q: "Why does the chapter open and close on the same scene?", a: "The repetition lets the reader feel change without being told about it: the scene is identical, but our understanding of it is not." },
-      { q: `What is the role of the setting in “${t}”?`, a: "The setting works as a mirror of the inner life — its seasons and textures echo the characters' shifts in attention and mood." },
+      {
+        q: "Why does the chapter open and close on the same scene?",
+        a: "The repetition lets the reader feel change without being told about it: the scene is identical, but our understanding of it is not.",
+      },
+      {
+        q: `What is the role of the setting in “${t}”?`,
+        a: "The setting works as a mirror of the inner life — its seasons and textures echo the characters' shifts in attention and mood.",
+      },
     ],
   };
 }

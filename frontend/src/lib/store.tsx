@@ -65,6 +65,36 @@ type Ctx = State & {
 const StoreCtx = createContext<Ctx | null>(null);
 export const insightKey = (bookId: string, ch: number) => `${bookId}:${ch}`;
 
+function compactStateForStorage(state: State): State {
+  return {
+    ...state,
+    books: state.books.map((book) => ({
+      ...book,
+      chapters: book.chapters.map(({ extractedText: _extractedText, ...chapter }) => chapter),
+    })),
+  };
+}
+
+function persistState(state: State) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(compactStateForStorage(state)));
+  } catch {
+    try {
+      localStorage.setItem(
+        KEY,
+        JSON.stringify({
+          books: [],
+          insights: {},
+          theme: state.theme,
+          narrationRate: state.narrationRate,
+        } satisfies State),
+      );
+    } catch {
+      /* ignore storage quota or availability errors */
+    }
+  }
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(initial);
   const [source, setSource] = useState<Source>("demo");
@@ -99,7 +129,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   useEffect(() => {
-    if (loaded.current) localStorage.setItem(KEY, JSON.stringify(state));
+    if (loaded.current) persistState(state);
     document.documentElement.classList.toggle("dark", state.theme === "dark");
   }, [state]);
 

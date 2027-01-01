@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Document as PdfDocument, Page as PdfPage } from "react-pdf";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -65,6 +66,36 @@ type BookAudioSnapshot = {
   chunkIndex: number;
   chunks: number[];
 };
+
+interface SpeechRecognitionResultItem {
+  isFinal: boolean;
+  [index: number]: { transcript?: string } | undefined;
+}
+
+interface SpeechRecognitionResultEvent {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultItem>;
+}
+
+interface SpeechRecognitionErrorEvent {
+  error: string;
+}
+
+interface SpeechRecognitionInstance {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionResultEvent) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+interface SpeechRecognitionWindow extends Window {
+  SpeechRecognition?: new () => SpeechRecognitionInstance;
+  webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+}
 
 class PdfBoundary extends Component<
   {
@@ -176,8 +207,8 @@ function Reader() {
   const [chapterEditError, setChapterEditError] = useState("");
   const [zoom, setZoom] = useState(1);
   const [Pdf, setPdf] = useState<{
-    Document: React.ComponentType<any>;
-    Page: React.ComponentType<any>;
+    Document: typeof PdfDocument;
+    Page: typeof PdfPage;
   } | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const lastAudioSave = useRef(-1);
@@ -190,7 +221,7 @@ function Reader() {
   const chapterAudioId = useRef<string | null>(null);
   const bookAudioSnapshot = useRef<BookAudioSnapshot | null>(null);
   const answerAudioUrl = useRef<string | null>(null);
-  const speechRecognition = useRef<any>(null);
+  const speechRecognition = useRef<SpeechRecognitionInstance | null>(null);
   const preparedPageAudio = useRef(new Map<number, Promise<number[]>>());
   const chapterIndex = book ? chapterForPage(book, page) : 0;
   const chapter = book?.chapters[chapterIndex];
@@ -498,8 +529,8 @@ function Reader() {
     }
 
     setDictationError("");
-    const Recognition =
-      (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
+    const speechWindow = window as SpeechRecognitionWindow;
+    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
     if (!Recognition) {
       setDictationError(
         "Voice typing is not supported by this browser. You can still type your question.",
@@ -518,11 +549,12 @@ function Reader() {
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = navigator.language || "en-US";
-    recognition.onresult = (event: any) => {
+    recognition.onresult = (event: SpeechRecognitionResultEvent) => {
       let finalText = "";
       let interimText = "";
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
         const result = event.results[index];
+        if (!result) continue;
         const transcript = result[0]?.transcript ?? "";
         if (result.isFinal) finalText += transcript;
         else interimText += transcript;
@@ -534,7 +566,7 @@ function Reader() {
       }
       setDictationInterim(interimText.trim());
     };
-    recognition.onerror = (event: any) => {
+    recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
       setDictating(false);
       setDictationInterim("");
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
